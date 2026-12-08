@@ -1,4 +1,5 @@
 import type { MapGraph, TerritoryId, TerritoryNode, Vec2 } from "@winter-quarters/core-sim";
+import { organicOutlines, outlinePoints, type OutlineEdge } from "./cartography";
 
 export interface Rect {
   readonly minX: number;
@@ -13,7 +14,10 @@ export interface TerritoryGeom {
   readonly id: TerritoryId;
   readonly points: readonly Vec2[];
   readonly centroid: Vec2;
+  /** The drawn outline: the polygon with hand-drawn, wobbly sides. */
   readonly path: string;
+  /** The drawn outline side by side; empty for a cell built on its own. */
+  readonly edges: readonly OutlineEdge[];
 }
 
 /**
@@ -52,8 +56,15 @@ function cartographicPlacement(mapId: string, territoryId: string): Placement {
   return { dx: 0, dy: 0 };
 }
 
+/**
+ * How the whole board is turned on the table. `1` is a quarter turn clockwise, used so a
+ * wide map can stand upright on a tall phone screen (and a tall map lie flat on a wide
+ * monitor). Presentation only: resolution never reads coordinates.
+ */
+export type QuarterTurn = 0 | 1;
+
 /** Map a data-space point of `territoryId` to where it is drawn. */
-function placePoint(mapId: string, territoryId: string, point: Vec2): Vec2 {
+function placePoint(mapId: string, territoryId: string, point: Vec2, turn: QuarterTurn = 0): Vec2 {
   const placement = cartographicPlacement(mapId, territoryId);
   let x = point.x;
   let y = point.y;
@@ -61,11 +72,14 @@ function placePoint(mapId: string, territoryId: string, point: Vec2): Vec2 {
     x = 2 * placement.turnAround.x - x;
     y = 2 * placement.turnAround.y - y;
   }
-  return { x: x + placement.dx, y: y + placement.dy };
+  x += placement.dx;
+  y += placement.dy;
+  // Clockwise on screen (y grows downward): west ends up at the top, north on the right.
+  return turn === 1 ? { x: -y, y: x } : { x, y };
 }
 
-function visualPolygon(mapId: string, node: TerritoryNode): readonly Vec2[] {
-  return node.polygon.map((point) => placePoint(mapId, node.id, point));
+function visualPolygon(mapId: string, node: TerritoryNode, turn: QuarterTurn = 0): readonly Vec2[] {
+  return node.polygon.map((point) => placePoint(mapId, node.id, point, turn));
 }
 
 export function polygonCentroid(points: readonly Vec2[]): Vec2 {
@@ -104,13 +118,13 @@ export function pointInPolygon(point: Vec2, polygon: readonly Vec2[]): boolean {
 }
 
 /** Bounding box of every territory polygon + padRatio (default 6%) of the longest span. */
-export function mapBounds(map: MapGraph, padRatio = 0.06): Rect {
+export function mapBounds(map: MapGraph, padRatio = 0.06, turn: QuarterTurn = 0): Rect {
   let minX = Number.POSITIVE_INFINITY;
   let minY = Number.POSITIVE_INFINITY;
   let maxX = Number.NEGATIVE_INFINITY;
   let maxY = Number.NEGATIVE_INFINITY;
   for (const territory of map.territories) {
-    for (const point of visualPolygon(map.id, territory)) {
+    for (const point of visualPolygon(map.id, territory, turn)) {
       minX = Math.min(minX, point.x);
       minY = Math.min(minY, point.y);
       maxX = Math.max(maxX, point.x);
@@ -176,23 +190,45 @@ export function inflatePolygon(points: readonly Vec2[], amount: number): Vec2[] 
   });
 }
 
-export function territoryGeometry(node: TerritoryNode, mapId = ""): TerritoryGeom {
-  const points = visualPolygon(mapId, node);
+export function territoryGeometry(
+  node: TerritoryNode,
+  mapId = "",
+  turn: QuarterTurn = 0,
+): TerritoryGeom {
+  const points = visualPolygon(mapId, node, turn);
   const fallback = polygonCentroid(points);
   const anchor = node.labelAnchor;
   const centroid =
     anchor && Number.isFinite(anchor.x) && Number.isFinite(anchor.y)
-      ? placePoint(mapId, node.id, anchor)
+      ? placePoint(mapId, node.id, anchor, turn)
       : fallback;
-  return { id: node.id, points, centroid, path: polygonPath(points) };
+  return { id: node.id, points, centroid, path: polygonPath(points), edges: [] };
 }
 
-export function buildTerritoryIndex(map: MapGraph): Map<TerritoryId, TerritoryGeom> {
+export function buildTerritoryIndex(
+  map: MapGraph,
+  turn: QuarterTurn = 0,
+): Map<TerritoryId, TerritoryGeom> {
   const index = new Map<TerritoryId, TerritoryGeom>();
-  for (const node of map.territories) {
-    index.set(node.id, territoryGeometry(node, map.id));
-  }
+  const cells = map.territories.map((node) => territoryGeometry(node, map.id, turn));
+  const outlines = organicOutlines(cells.map((cell) => cell.points));
+  cells.forEach((cell, i) => {
+    const edges = outlines[i]!;
+    index.set(cell.id, { ...cell, edges, path: polygonPath(outlinePoints(edges)) });
+  });
   return index;
+}
+
+/**
+ * Should the board be turned a quarter to make better use of a `width` x `height` stage?
+ * Only when the gain is clear (20%+), so a near-square stage never flips back and forth.
+ */
+export function bestQuarterTurn(map: MapGraph, width: number, height: number): QuarterTurn {
+  if (!(width > 0) || !(height > 0)) return 0;
+  const flat = mapBounds(map, 0.05, 0);
+  const upright = Math.min(width / flat.width, height / flat.height);
+  const turned = Math.min(width / flat.height, height / flat.width);
+  return turned > upright * 1.2 ? 1 : 0;
 }
 
 export function hitTestTerritory(
@@ -255,16 +291,31 @@ export function placeInsidePolygon(
   return c;
 }
 
-/** Quadratic Bezier control point offset for order arrows. */
-export function curvedArrowPath(from: Vec2, to: Vec2): string {
+/** Control point of the bowed quadratic curve every order arrow follows. */
+export function arrowControl(from: Vec2, to: Vec2): Vec2 {
   const mx = (from.x + to.x) / 2;
   const my = (from.y + to.y) / 2;
   const dx = to.x - from.x;
   const dy = to.y - from.y;
   const len = Math.hypot(dx, dy) || 1;
-  const ox = (-dy / len) * Math.min(0.55, len * 0.28);
-  const oy = (dx / len) * Math.min(0.55, len * 0.28);
-  return `M ${from.x} ${from.y} Q ${mx + ox} ${my + oy} ${to.x} ${to.y}`;
+  const bow = Math.min(0.55, len * 0.28);
+  return { x: mx + (-dy / len) * bow, y: my + (dx / len) * bow };
+}
+
+/** Point at parameter `t` (0..1) on the order-arrow curve from `from` to `to`. */
+export function arrowPointAt(from: Vec2, to: Vec2, t: number): Vec2 {
+  const c = arrowControl(from, to);
+  const u = 1 - t;
+  return {
+    x: u * u * from.x + 2 * u * t * c.x + t * t * to.x,
+    y: u * u * from.y + 2 * u * t * c.y + t * t * to.y,
+  };
+}
+
+/** Quadratic Bezier control point offset for order arrows. */
+export function curvedArrowPath(from: Vec2, to: Vec2): string {
+  const c = arrowControl(from, to);
+  return `M ${from.x} ${from.y} Q ${c.x} ${c.y} ${to.x} ${to.y}`;
 }
 
 export function edgeMidpoint(
@@ -358,31 +409,7 @@ export function sharedBorderPath(
   return { path, mx: midPt.x, my: midPt.y };
 }
 
-/** Bounds that also leave room for landmark badges above troop medallions. */
-export function mapBoundsWithBadges(map: MapGraph, padRatio = 0.1): Rect {
-  const base = mapBounds(map, 0);
-  let minX = base.minX;
-  let minY = base.minY;
-  let maxX = base.maxX;
-  let maxY = base.maxY;
-  for (const node of map.territories) {
-    const anchor = node.labelAnchor;
-    if (!anchor) continue;
-    const visualAnchor = placePoint(map.id, node.id, anchor);
-    // Landmark badge sits diagonally (+0.38, −0.38) from the medallion, r≈0.17.
-    minX = Math.min(minX, visualAnchor.x - 0.25);
-    maxX = Math.max(maxX, visualAnchor.x + 0.6);
-    minY = Math.min(minY, visualAnchor.y - 0.6);
-    maxY = Math.max(maxY, visualAnchor.y + 0.25);
-  }
-  const span = Math.max(maxX - minX, maxY - minY, 1e-6);
-  const padding = span * padRatio;
-  return {
-    minX: minX - padding,
-    minY: minY - padding,
-    maxX: maxX + padding,
-    maxY: maxY + padding,
-    width: maxX - minX + padding * 2,
-    height: maxY - minY + padding * 2,
-  };
+/** The frame the camera fits: every territory plus an even margin of open water. */
+export function mapFrame(map: MapGraph, turn: QuarterTurn = 0): Rect {
+  return mapBounds(map, 0.045, turn);
 }

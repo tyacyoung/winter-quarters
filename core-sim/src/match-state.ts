@@ -3,6 +3,7 @@ import { LONG_WINTER_START_ROUND, parseHazardArray } from "./hazards.js";
 import { asMapId, asPlayerId, asTerritoryId } from "./ids.js";
 import type { MapId, PlayerId, TerritoryId } from "./ids.js";
 import type { MapGraph } from "./map-graph.js";
+import { CARD_IDS, type CardId } from "./cards.js";
 import {
   createCtx,
   fail,
@@ -53,6 +54,8 @@ export interface Mutators {
   readonly shiftingBlockades: boolean;
   readonly wildernessFog: boolean;
   readonly longWinter: boolean;
+  /** Cards are dealt and may be played. Absent in matches begun before cards existed. */
+  readonly cards?: boolean;
 }
 
 export interface PlayerStats {
@@ -61,6 +64,10 @@ export interface PlayerStats {
   readonly isEliminated: boolean;
   readonly controlledBy: Controller;
   readonly underdogCacheGranted: boolean;
+  /** Cards in hand, in the order they arrived. Everyone can see them. */
+  readonly cards?: readonly CardId[];
+  /** Spies were sent out last round: this round the fog hides nothing from this commander. */
+  readonly spies?: boolean;
 }
 
 export interface TerritoryState {
@@ -103,6 +110,7 @@ const MUTATOR_KEYS = [
   "shiftingBlockades",
   "wildernessFog",
   "longWinter",
+  "cards",
 ] as const;
 const PLAYER_KEYS = [
   "playerId",
@@ -110,6 +118,8 @@ const PLAYER_KEYS = [
   "isEliminated",
   "controlledBy",
   "underdogCacheGranted",
+  "cards",
+  "spies",
 ] as const;
 const TERRITORY_KEYS = ["territoryId", "ownerId", "troopCount", "isEntrenched"] as const;
 
@@ -191,7 +201,8 @@ function parseMutators(value: unknown, ctx: Ctx): Mutators | undefined {
   ) {
     return undefined;
   }
-  return { blizzards, freezingRivers, shiftingBlockades, wildernessFog, longWinter };
+  const cards = record["cards"] === undefined ? undefined : readBoolean(record["cards"], "$.mutators.cards", ctx);
+  return { blizzards, freezingRivers, shiftingBlockades, wildernessFog, longWinter, ...(cards === undefined ? {} : { cards }) };
 }
 
 function parsePlayers(value: unknown, ctx: Ctx): readonly PlayerStats[] | undefined {
@@ -232,7 +243,25 @@ function parsePlayer(value: unknown, path: string, ctx: Ctx): PlayerStats | unde
   ) {
     return undefined;
   }
-  return { playerId, faction, isEliminated, controlledBy, underdogCacheGranted };
+  let cards: CardId[] | undefined;
+  if (record["cards"] !== undefined) {
+    const items = readArray(record["cards"], `${path}.cards`, ctx);
+    cards = [];
+    for (let index = 0; index < (items?.length ?? 0); index += 1) {
+      const card = readEnum(items![index], `${path}.cards[${index}]`, ctx, CARD_IDS);
+      if (card !== undefined) cards.push(card);
+    }
+  }
+  const spies = record["spies"] === undefined ? undefined : readBoolean(record["spies"], `${path}.spies`, ctx);
+  return {
+    playerId,
+    faction,
+    isEliminated,
+    controlledBy,
+    underdogCacheGranted,
+    ...(cards === undefined ? {} : { cards }),
+    ...(spies === true ? { spies } : {}),
+  };
 }
 
 function parseTerritoryStates(

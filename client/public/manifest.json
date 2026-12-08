@@ -1,14 +1,14 @@
 {
   "id": "/",
-  "name": "Winter Quarters",
-  "short_name": "Quarters",
-  "description": "Deterministic winter campaign tactics for a phone-sized table.",
+  "name": "Frost",
+  "short_name": "Frost",
+  "description": "A simultaneous-orders winter campaign for 2 to 6 commanders, on phones and desktops.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
-  "orientation": "portrait",
-  "background_color": "#121820",
-  "theme_color": "#1a2f4a",
+  "orientation": "any",
+  "background_color": "#0b141d",
+  "theme_color": "#121e2b",
   "icons": [
     {
       "src": "/icons/icon-192.png",

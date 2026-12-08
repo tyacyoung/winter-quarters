@@ -4,11 +4,13 @@ import {
   TOURNAMENT_MUTATORS,
 } from "../ai/bootstrap.js";
 import { generateAiOrders } from "../ai/generate-orders.js";
+import type { AiDifficulty } from "../ai/generate-orders.js";
 import type { AiPersonality } from "../ai/personalities.js";
 import { AI_PERSONALITIES } from "../ai/personalities.js";
 import type { MapGraph, SpawnLayout } from "../map-graph.js";
 import type { PlayerId } from "../ids.js";
-import type { MatchState, Mutators, VictoryMode } from "../match-state.js";
+import type { DispatchEvent } from "../dispatch-events.js";
+import type { Faction, MatchState, Mutators, VictoryMode } from "../match-state.js";
 import { loadAllCuratedMaps } from "../maps/catalog.js";
 import { createMulberry32, mixSeeds, nextInt, pickOne } from "../prng.js";
 import { resolveRound } from "../resolve-round.js";
@@ -34,6 +36,14 @@ export interface SimulateMatchInput {
    * telemetry still has signal. Ties remain draws.
    */
   readonly awardLeaderOnTimeout?: boolean;
+  /** Skill level for each spawn slot, cycled if short. Defaults to "easy", the fastest. */
+  readonly difficulties?: readonly AiDifficulty[];
+  /** Army for each spawn slot, cycled if short. Defaults to the factions in their listed order. */
+  readonly factions?: readonly Faction[];
+  /** Extra troops on every starting territory of every seat but the first (a campaign handicap). */
+  readonly rivalHeadStart?: number;
+  /** Called after every round with the state it left and what happened in it. */
+  readonly observe?: (state: MatchState, events: readonly DispatchEvent[]) => void;
 }
 
 export interface MatchResult {
@@ -101,7 +111,10 @@ export interface RunTournamentInput {
 }
 
 export function simulateAiMatch(input: SimulateMatchInput): MatchResult {
-  const seats = seatsFromPersonalities(input.personalities, input.layout.playerCount);
+  const factions = input.factions;
+  const seats = seatsFromPersonalities(input.personalities, input.layout.playerCount).map((seat, index) =>
+    factions && factions.length > 0 ? { ...seat, faction: factions[index % factions.length]! } : seat,
+  );
   const seatPersonalities = seats.map((seat) => seat.personality);
   let state = bootstrapAiMatch({
     map: input.map,
@@ -111,9 +124,23 @@ export function simulateAiMatch(input: SimulateMatchInput): MatchResult {
     victoryMode: input.victoryMode,
     mutators: input.mutators,
   });
+  const headStart = input.rivalHeadStart ?? 0;
+  if (headStart > 0) {
+    const first = seats[0]!.playerId;
+    state = {
+      ...state,
+      territories: state.territories.map((tile) =>
+        tile.ownerId !== null && tile.ownerId !== first ? { ...tile, troopCount: tile.troopCount + headStart } : tile,
+      ),
+    };
+  }
   const maxRounds = input.maxRounds ?? DEFAULT_TOURNAMENT_MAX_ROUNDS;
   const personalityByPlayer = new Map(
     seats.map((seat) => [seat.playerId as string, seat.personality]),
+  );
+  const difficulties = input.difficulties ?? ["easy"];
+  const difficultyByPlayer = new Map(
+    seats.map((seat, index) => [seat.playerId as string, difficulties[index % difficulties.length]!]),
   );
   const spawnSlotByPlayer = new Map(
     seats.map((seat, index) => [seat.playerId as string, index]),
@@ -131,6 +158,7 @@ export function simulateAiMatch(input: SimulateMatchInput): MatchResult {
         map: input.map,
         playerId: player.playerId,
         personality,
+        difficulty: difficultyByPlayer.get(player.playerId) ?? "easy",
       });
       const validation = validateOrders(state, input.map, payload);
       if (!validation.ok) {
@@ -147,6 +175,7 @@ export function simulateAiMatch(input: SimulateMatchInput): MatchResult {
     }
     state = resolved.state;
     roundsPlayed += 1;
+    input.observe?.(state, resolved.events);
   }
 
   const timedOut = state.winnerId === null;

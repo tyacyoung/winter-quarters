@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { loadAllCuratedMaps, loadCuratedMap } from "../maps/catalog.js";
+import { loadLegacyMap } from "../maps/legacy.js";
 import {
   formatTournamentReport,
   runTournament,
@@ -8,7 +9,7 @@ import {
 
 describe("AI-vs-AI tournament", () => {
   it("simulates a full match without illegal orders", () => {
-    const map = loadCuratedMap("star-fort-crossroads");
+    const map = loadLegacyMap("star-fort-crossroads");
     const layout = map.spawnLayouts.find((entry) => entry.playerCount === 2)!;
     const result = simulateAiMatch({
       map,
@@ -28,7 +29,7 @@ describe("AI-vs-AI tournament", () => {
 
   it("runs a compact tournament across all curated maps with spawn telemetry", () => {
     const maps = loadAllCuratedMaps();
-    expect(maps).toHaveLength(8);
+    expect(maps).toHaveLength(11);
     const report = runTournament({
       maps,
       matchesPerMap: 3,
@@ -36,8 +37,8 @@ describe("AI-vs-AI tournament", () => {
       seed: 0xbadc0de,
       playerCount: 2,
     });
-    expect(report.matchesPlayed).toBe(8 * 3);
-    expect(report.maps).toHaveLength(8);
+    expect(report.matchesPlayed).toBe(11 * 3);
+    expect(report.maps).toHaveLength(11);
     for (const map of report.maps) {
       expect(map.spawnWinRates).toHaveLength(map.playerCount);
       expect(map.avgRounds).toBeGreaterThan(0);

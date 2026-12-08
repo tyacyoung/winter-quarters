@@ -5,6 +5,21 @@ import type { MatchState, PlayerStats, TerritoryState } from "./match-state.js";
 import { controlPoints, countLandmarks } from "./reinforcements.js";
 
 export const LANDMARK_DOMINION_THRESHOLD = 3;
+
+/**
+ * Landmarks a commander must hold to win by Landmark Dominion: more than half of those on
+ * the map, and never fewer than three. A board dotted with landmarks asks for more of them.
+ */
+export function landmarkDominionThreshold(map: MapGraph): number {
+  const total = map.territories.filter((territory) => territory.landmark !== "none").length;
+  return Math.max(LANDMARK_DOMINION_THRESHOLD, Math.floor(total / 2) + 1);
+}
+/**
+ * Dominion cannot be claimed before the end of this round. Without a floor, a commander who
+ * starts beside a cluster of lightly held landmarks can end the war in round 1, before any
+ * rival has had a turn to answer (Sound & Archipelago with four players did exactly that).
+ */
+export const LANDMARK_DOMINION_EARLIEST_ROUND = 4;
 export const LANDMARK_DOMINION_DEADLINE_ROUND = 14;
 export const CONQUEST_THRESHOLD_RATIO = 0.65;
 export const UNDERDOG_TERRITORY_MAX = 2;
@@ -157,7 +172,11 @@ export function evaluateVictory(
     );
 
   const top = landmarkHolders[0];
-  if (top !== undefined && top.landmarks >= LANDMARK_DOMINION_THRESHOLD) {
+  if (
+    top !== undefined &&
+    top.landmarks >= landmarkDominionThreshold(map) &&
+    state.roundNumber >= LANDMARK_DOMINION_EARLIEST_ROUND
+  ) {
     return top.playerId;
   }
 

@@ -1,3 +1,4 @@
+import { homedir } from "node:os";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { GRACE_MS, QUICK_PLAY_MS } from "./constants.js";
@@ -11,7 +12,16 @@ const host = ipv4Host(process.env["HOST"] ?? "0.0.0.0");
 const here = dirname(fileURLToPath(import.meta.url));
 const clientDist = process.env["CLIENT_DIST"]?.trim() || resolve(here, "../../client/dist");
 
-const server = await startGameServer({ port, host, autoTick: true, clientDist });
+// Saved tables live outside the deploy folder, so shipping a new build never wipes a war.
+const dataDir = process.env["DATA_DIR"]?.trim() || resolve(homedir(), ".local/share/frost");
+
+const server = await startGameServer({ port, host, autoTick: true, clientDist, dataDir });
+for (const signal of ["SIGTERM", "SIGINT"] as const) {
+  process.on(signal, () => {
+    server.save();
+    process.exit(0);
+  });
+}
 console.log(
   JSON.stringify({
     service: "@winter-quarters/server",
@@ -19,6 +29,7 @@ console.log(
     port: server.port,
     url: server.url,
     clientDist: server.clientDist,
+    dataDir,
     quickPlayMs: QUICK_PLAY_MS,
     graceMs: GRACE_MS,
   }),

@@ -94,7 +94,7 @@ To keep turns light, fast, and effortless on a 6-inch phone screen, every player
 
 Players receive new troops based on territories held ($\lfloor \text{Territories} / 3 \rfloor$, minimum 3) plus any held Region/Landmark bonuses.
 
-Anti-Teleportation Rule: Reinforcements can be split across at most 2 owned territories per round, and any territory that receives reinforcements cannot issue an outgoing March order on that same turn. This prevents players from "teleporting" newly spawned armies straight onto an enemy border in a single round.
+Anti-Teleportation Rule: Reinforcements can be split across at most 2 owned territories per round, and militia may march on the turn they arrive, as long as one troop stays behind as the garrison. (Revised Dec 2026, twice: first a reinforced territory could not march at all; then only its standing garrison could; now the militia may go too. The last change was chosen from simulated games because it brings first contact forward and shortens wars without tilting the seats: see "Armies, daily battle and things to earn" below.)
 
 2. Tactical Orders (Maximum 3 Orders Total per Round):
 
@@ -174,6 +174,8 @@ Total losses for each side equal the opponent’s Effective Power (rounded to th
 
 Example: 6 Attackers (6.0 Power) attack 4 Entrenched Defenders ($4 \times 1.25 = 5.0$ Power). Both sides trade simultaneously: Defenders take 6 casualties (wiped out), Attackers take 5 casualties (1 survivor captures the territory).
 
+Overwhelming Force (added Dec 2026): An attacking stack whose effective power is at least double the effective power it faces loses only half as many troops (rounded up). Defenders never receive this. Example: 6 attackers vs 3 unentrenched defenders lose 2 instead of 3; 8 vs 3 entrenched (power 4) lose 2 instead of 4. Even trades are unchanged, so massing for a decisive blow is rewarded and turtling no longer dominates. In AI-only simulations it roughly tripled battles per round and let 2-player games finish before round 16 about half the time (previously almost never).
+
 UI Guarantee: When dragging an attack arrow onto a visible enemy territory, a crisp preview badge shows the exact outcome based on current visible troops (e.g., Win: +2 Left or Lose: Defender Holds with 1), leaving the mind-game tension entirely on what reinforcements, entrenchments, or marches your opponent secretly ordered.
 
 4. Dynamic Maps, Terrain & Environmental Hazards
@@ -214,9 +216,9 @@ Behavior: Coastal Harbor Ports and low-lying coastal marshes connect via dotted 
 
 Effect: Open routes allow full marches across water/marshes; blockaded or flooded routes seal off heavy armies, allowing only light 1–2 troop scouting marches to slip through.
 
-Optional Advanced Modifier — Wilderness Fog (Saratoga Frontier):
+Wilderness Fog (Saratoga Frontier) — on by default since Dec 2026:
 
-Behavior: Toggleable in custom lobbies. Thickly forested inland territories obscure exact troop numbers from players who don't border them directly (displaying Low / Med / High icons instead of exact counts), rewarding border scouting.
+Behavior: On by default for every mode (Quick Play always; toggle in solo, pass & play and Friends rooms). Fog lifts for eliminated spectators and when the war ends. Thickly forested inland territories obscure exact troop numbers from players who don't border them directly (displaying Low / Med / High icons instead of exact counts), rewarding border scouting.
 
 13. Telegraphing & Forecasting Rules
 
@@ -234,7 +236,7 @@ Tactical Mind Games: Knowing a river freezes next turn lets players stage troops
 
 Matches end briskly through one of three selectable Victory Modes designed to minimize Free-for-All dogpiling and kingmaking:
 
-Landmark Dominion (Default for 4–6 Player FFA): Hold 3 out of 4 central Landmarks simultaneously at the end of a resolution phase—or hold the highest Control Point score at Round 14 (1 point per territory + 3 points per Landmark held). Because landmarks are concentrated in the center, leaders cannot turtle in a corner, and rivals must contest the center rather than endlessly dogpiling one player's backline.
+Landmark Dominion (Default for 4–6 Player FFA): Hold 3 out of 4 central Landmarks simultaneously at the end of a resolution phase—or hold the highest Control Point score at Round 14 (1 point per territory + 3 points per Landmark held). Because landmarks are concentrated in the center, leaders cannot turtle in a corner, and rivals must contest the center rather than endlessly dogpiling one player's backline. Dominion cannot be claimed before the end of Round 4 (`LANDMARK_DOMINION_EARLIEST_ROUND`): without that floor a commander who spawns beside lightly held landmarks can win in Round 1, before any rival has had a turn to respond (this happened on The Sound & Archipelago with four players).
 
 Conquest Threshold (Default for 2–3 Players): First player to control 65% of all playable territories (or eliminate all rivals) at the end of a resolution phase wins immediately, eliminating tedious "mop-up" rounds.
 
@@ -246,7 +248,7 @@ In a 4-to-6 player simultaneous game, silent coordination prevents frustrating c
 
 Tactical Map Pings (2 per Round): During the planning phase, players can drop non-binding map pings visible to all players—such as a Crossed Swords ("Target Here"), White Flag / Olive Branch ("Truce Border"), or Warning Eye ("Watch This Front")—creating tense Diplomacy-style mind games in 35 seconds.
 
-Anti-Kingmaking Rule: Eliminated or collapsing players cannot donate territories; if a player disconnects or abandons a match, a neutral defensive AI immediately takes over their remaining garrisons so neighbors cannot harvest free unguarded tiles.
+Anti-Kingmaking Rule: Eliminated or collapsing players cannot donate territories; if a player disconnects or abandons a match, a neutral defensive AI immediately takes over their remaining garrisons so neighbors cannot harvest free unguarded tiles. Exception for Async Friends tables, which have no clock: a dropped connection (a locked phone, a backgrounded browser) holds the seat for two minutes (`FRIENDS_RECONNECT_MS`) and the table waits; the AI steps in only if the commander is still away after that, or at once if they choose Leave.
 
 Underdog Supply Cache: If a player drops to 2 or fewer territories while another player holds 10+, the underdog receives a one-time +3 Militia Reinforcement drop to stage a desperate counterattack.
 
@@ -327,3 +329,202 @@ The Frozen Frontier: A wide 32-territory basin built for 6-player chaos.
 Randomized Weather & Landmark Seeds: Every match generates a shareable Hazard Seed that randomizes where initial blizzards form, which rivers freeze on which cycle, and which coastal sea lanes open first—preventing memorized openings while keeping map geography balanced.
 
 Custom Match Mutators: Just like Risk’s Blizzard toggle, custom lobbies let players toggle individual conditions on or off (Blizzards, Freezing Rivers, Shifting Blockades, Wilderness Fog, and Long Winter Escalation).
+
+Map pool revision (Dec 2026)
+
+The first eight grid-built boards are retired from the picker (still loadable for tests). The pool is now six painted maps, built by core-sim/maps/atlas.mjs from sketches in atlas-maps.mjs: The Crossing (2), Horseshoe Bay (2), Three Sisters (2-3), Iron Pass (2), Four Winds (2, 4) and Great Lake (2, 3, 6). Rivers are real water: territories on opposite banks only connect at a bridge, or everywhere along the river during a Deep Freeze. Each map is painted exactly symmetric, so seats are equal by construction.
+
+Landmark Dominion now needs more than half the landmarks on the map (never fewer than three), so maps with many landmarks are not won by sitting on the nearest three.
+
+Two columns that meet on a bridge no longer both take the river penalty; it cancelled out and let equal stacks "tie" with a survivor each.
+
+## AI, tutorial, replay and online revision (Dec 2026)
+
+- **AI levels.** Recruit is the original one-order-at-a-time scorer. Captain and General use
+  the strategist (`core-sim/src/ai/strategist.ts`): it improves a plan one order at a time and
+  plays each version out with the real round resolver against guesses at what rivals will do.
+  General tests against three rival behaviours and guards against the worst. Under Wilderness
+  Fog the strategist plans from what its seat can see. `scripts/ai-ladder.ts` measures the
+  levels against each other; `scripts/ai-tune.ts` compares two sets of settings.
+- **Tutorial.** A guided first battle on The Crossing against a Recruit, fog off, fixed
+  weather. The coach card (`client/src/ui/Coach.tsx`) is driven by what the player has done,
+  not by a script.
+- **Replay.** One continuous playout in the order things happen. Militia land and trenches
+  are dug first. Then every march is drawn at once and its column steps out of its territory,
+  whose count drops by what left. The arrows stay on the map and each column waits on its
+  arrow until its own beat, when it carries on from where it stands; the arrow goes as the
+  march resolves, so what is still drawn is what is still to come. Each fight has its own
+  beat with the camera on it, and the replay ends on a tally of ground taken and troops lost.
+- **Online.** Tables and waiting rooms are saved to `DATA_DIR/tables.json` (default
+  `~/.local/share/frost`) about once a second and restored at start, so a deploy no longer
+  ends a war. Friends seats are held for 72 hours. After a minute away, anyone at the table
+  may ask the AI to cover the absent commander's round. Arriving with the room code after the
+  war has begun seats you where a commander is missing and retires the old device's key.
+
+## Feel, campaign and staying power revision (Dec 2026)
+
+- **Score and wind.** `client/src/game/music.ts` synthesises the music in the browser as a
+  run of songs. Each song is written from the date and its place in that day's running order
+  (saved under `frost-song`), so a day never repeats one: it gets its own key, mode, metre,
+  tempo, progressions, themes and lead instrument, and runs
+  about five minutes, with a few seconds of wind before the next. Songs take seven styles in turn (hymn, march, harp ballad, reel, music box, waltz,
+  lament), which differ in what sits under the tune (held strings, oom-pah chords, a drone or
+  nothing), in pace and in percussion, so neighbours are never the same kind of piece. Every
+  song is played by the
+  same layers (strings, bass, lead, harp figure, and for the replay a fife, a field drum and
+  low strings). A mood (`menu`, `planning`, `replay`, `victory`,
+  `defeat`) only changes the mix, so the replay tightens the same piece. A wind bed rises with
+  the weather on the board. Sound and music have separate switches in the match menu.
+- **The living board.** Open rivers flow, a Deep Freeze turns them to ice as it arrives,
+  blizzard snow drifts across the tiles it seals, captured land changes colour as a wash, and
+  a canvas over the map (`ui/Atmosphere.tsx`) carries snowfall and cloud shadow. One switch
+  ("Moving weather and water") turns all of it off; reduced-motion users never see it.
+- **Campaign.** The Winter War (`client/src/game/campaign.ts`) is eight solo battles on the
+  six maps, each unlocked by winning the one before. Any win is bronze; silver and gold are
+  round targets taken from simulated games. The last battle is a General with a two-troop
+  head start on every camp.
+- **Record.** `client/src/game/profile.ts` keeps battles, wins, streak, medals, a rank and
+  the last thirty matches on the device.
+- **Online rating.** A device identifies itself with a random key it keeps; the server stores
+  only a hash. A finished war between two or more identified people is rated as Elo between
+  every pair (`server/src/ratings.ts`, saved to `DATA_DIR/ratings.json`). Ratings show on the
+  scoreboard and the change shows on the result screen.
+- **Notifications and install.** Friends tables can send a web push when a round opens, when
+  you are the last commander owed, and when the war ends (`server/src/push.ts`; signing keys
+  in `DATA_DIR/vapid.json`). Subscriptions may only point at the real browser push services.
+  The home screen offers Install where the browser supports it, and explains the iPhone route.
+- **Loading and access.** The retired maps no longer ship to the browser and the match
+  screen loads as its own file, so the first load is about half what it was. A menu switch
+  gives every army its own token shape for players who cannot rely on colour.
+
+## Armies, daily battle and things to earn (Dec 2026)
+
+Every number in this section comes from AI-against-AI games run by the scripts in
+`core-sim/scripts/`; rerun them after any rules change.
+
+- **Army doctrines.** Each of the six armies has one passive trait (`core-sim/src/doctrine.ts`).
+  There are no once-a-war powers: a trait is always on, and combat, income, order validation,
+  the forecast and the AI all read it from the same table.
+
+  | Army | Trait | Effect |
+  | --- | --- | --- |
+  | Continental Navy | Marines | Attacks over a bridge, frozen river or sea lane are 25% stronger, with no bridge penalty |
+  | Crimson | Volley Fire | Half losses when attacking at 1.3× the defence instead of 2× |
+  | Hessians | Drilled Lines | Digging in adds 45% to defence instead of 25% |
+  | Bourbon | Royal Purse | Raises militia as if holding one more territory |
+  | Frontier | Rangers | One more order a round |
+  | Burgundy Guard | Shock Columns | Attacks are 18% stronger |
+
+  Measured with `faction-balance.ts` at Captain level, every pair of armies in both seats:
+  two players, 1,800 games: Navy 49%, Crimson 53%, Hessians 50%, Bourbon 48%, Frontier 52%,
+  Guard 48% (even is 50%). Four players, 480 games: 22% to 27% (even is 25%). Three players,
+  720 games: 28% to 37% (even is 33%). Against an army with no trait each one wins 54% to 56%
+  (`trait-strength.ts`), so a trait matters without deciding the war. Single maps swing more
+  than the average: up to about 13 points for one army on one map. Traits tried and dropped:
+  a higher militia floor (won 68%), siege against works and woodcraft (both too weak to feel).
+  The AI ladder still holds with traits on: General beats Captain 80%, Captain beats Recruit 99%.
+- **Militia march the round they arrive** (`RULES.militiaMarch`). Chosen with
+  `opening-balance.ts`, 288 games a variant, traits off:
+
+  | Variant | First contact (round) | War length (rounds) | Second seat wins | Stronger AI wins |
+  | --- | --- | --- | --- | --- |
+  | As it was | 4.2 | 14.2 | 45% | 72% |
+  | **Militia may march** | **3.6** | **11.9** | **47%** | **78%** |
+  | 8 troops to start | 4.1 | 12.9 | 46% | 69% |
+  | 4 troops to start | 4.6 | 13.8 | 42% | 73% |
+  | Militia floor of 4 | 4.1 | 14.9 | 50% | 80% |
+  | Militia floor of 5 | 4.2 | 16.5 | 46% | 81% |
+  | March + floor of 4 | 3.5 | 13.6 | 51% | 83% |
+  | March + 8 to start | 3.6 | 12.3 | 43% | 70% |
+
+  Only the first change was adopted: it is the one that makes the opening faster and the war
+  shorter while keeping the seats close and rewarding the better player more.
+- **Campaign medals** were re-measured under these rules with `campaign-targets.ts` (a General
+  in the player's seat, as every army in turn): gold is the round count it beats about one win
+  in four, silver about two in three.
+- **Daily battle** (`client/src/game/daily.ts`, `server/src/daily.ts`). The UTC date picks the
+  map, the table size (2 to 4), the rivals' level, fog, the weather seed and the army everyone
+  commands. A device's first attempt of the day counts, and starting it spends it; later games
+  are practice. The result (won, rounds, territories held) goes to `POST /daily`, which keeps
+  the first result per hashed device key per day and returns the standings: winners by fewest
+  rounds, then the defeated by land held. Results are reported by the page and taken on trust,
+  so the board is for bragging, not prizes. The streak counts days in a row with the counted
+  battle fought to the end, win or lose.
+- **Things to earn** (`client/src/game/rewards.ts`). Thirteen titles and seven token rings,
+  unlocked by campaign battles, gold medals, wins, win streaks, daily streaks and online
+  rating. The title shows beside the commander's name on the daily standings; the ring is
+  drawn round the player's own tokens and, for now, only that player sees it. The name on
+  the standings is chosen in the record sheet.
+- **Match journal** (`client/src/net/journal.ts`, `server/src/journal.ts`). Each solo, shared
+  or live match sends `start`, then `end` (won or lost, round, medal) or `quit` (the round it
+  was left on) to `POST /log`, with the kind of game, map, battle, AI level and army, and a
+  random id made up for that one match. No device key, name or rating is sent. Lines are
+  appended to `DATA_DIR/journal.jsonl` (capped at 20 MB); `npm run journal -w server` prints
+  where games are abandoned, by mode and round. There is a switch in the record sheet to turn
+  it off. Friends tables are not journalled: they are opened and closed for days.
+
+## Cards (Dec 2026)
+
+Numbers below come from `core-sim/scripts/card-balance.ts` (General against Captain, both
+seats) and from `faction-balance.ts --cards`; rerun them after any rules change.
+
+- **What a card is.** A one-shot advantage (`core-sim/src/cards.ts`). Hands are public: every
+  commander can see what the others hold. A card is played in secret with the round's orders,
+  at most one a round, and turned face up at the start of the dispatch (`EVENT_CARD`). A hand
+  holds two; a third pushes out the oldest. There are no dice: which card comes next is a
+  shuffle fixed by the match seed, and the Cards tab names it in advance.
+
+  | Card | Played on | Effect |
+  | --- | --- | --- |
+  | Levy | Your territory | 3 militia arrive there before anyone marches |
+  | Sappers | Your territory, with the march leaving it | That column ignores trenches and star fort walls |
+  | Bombardment | An enemy territory next to yours | Its garrison loses 2 troops before fighting |
+  | Ambush | Your territory | Each column attacking it loses 2 troops first |
+  | Redoubt | Your territory | It is dug in and defends as a star fort this round |
+  | Rearguard | Your territory | If it falls, half the garrison retreats to a neighbour |
+  | Guides | Your territory, with the march leaving it | Crosses thin river ice and blockaded sea lanes at full strength; no bridge penalty, no woods ambush |
+  | Forced March | Your territory, with the march leaving it | The column may pass through one territory you hold to reach land two steps away |
+  | Winter Stores | Your territory | No losses to the cold there this round, and its troops may march out of the snow |
+  | Spies | Your territory | Next round you see every garrison's true strength through the fog |
+
+  Spies are only dealt at tables with fog, and Winter Stores only where blizzards or the Long
+  Winter are on (`deckOf`). Night Crossing from the first proposal is folded into Guides.
+- **How cards are earned** (`RULES.cardSource`, one line to change). Five ways were played out
+  with the first seven cards, 720 two-player games each. "Skill" is how often the General
+  beats the Captain; "to leader" is cards drawn by the winner minus the loser; "comebacks" is
+  wars won by whoever trailed after round 4.
+
+  | Way of earning | Rounds | Skill | Cards played each | To leader | Comebacks |
+  | --- | --- | --- | --- | --- | --- |
+  | No cards | 11.5 | 77% | 0 | 0 | 16% |
+  | Landmarks pay cards | 12.2 | 80% | 1.79 | +0.22 | 19% |
+  | Everyone draws every 3rd round | 11.8 | 80% | 1.14 | −0.10 | 18% |
+  | Draw on conquest | 11.0 | 79% | 1.37 | +0.40 | 19% |
+  | Only the trailing commander draws | 12.2 | 83% | 0.97 | −2.49 | 22% |
+  | **Everyone draws, trailing commander draws a second** | **11.9** | **82%** | **1.54** | **−0.56** | **18%** |
+
+  With four players landmark cards went to the leader by +2.67 and conquest by +1.28, which
+  feeds a runaway. With all ten cards and the AI planning marches around them, the adopted
+  rule measures: two players 12.0 rounds, skill 81%, 2.03 cards played each, −0.74 to leader,
+  22% comebacks; three players 22.9 rounds (20.8 without cards), −0.53; four players 36.4
+  rounds (36.1 without), +0.07.
+- **A card uses one of the round's orders** (`RULES.cardCostsOrder`). Simulated both ways:
+  free cards gave the same war length, skill and comebacks to within two points, so the cost
+  stays for the decision it asks of the player.
+- **Balance with cards on.** Armies, Captain level: two players, 1,800 games, 49% to 51%;
+  three players, 720 games, 29% to 37% (even is 33%); four players, 480 games on Four Winds,
+  22% to 24% with the Hessians at 32% (even is 25%). The AI ladder holds: General beats
+  Captain 80%, Captain beats Recruit 99%, General beats Recruit 100%.
+- **Who plays what.** Share of plays in two-player games: Levy 20%, Guides 18%, Ambush 14%,
+  Forced March 12%, Bombardment 11%, Sappers 11%, Winter Stores 6%, Redoubt 4%, Rearguard 4%.
+  (Spies need fog, which the tournament tables leave off.) Before the AI learned to plan a
+  march around a card, Levy, Ambush and Bombardment were four fifths of all plays.
+- **The AI.** General and Captain try each card on the finished plan and also on marches only
+  the card makes possible (`cardOpenings`). The Recruit plays its oldest card wherever it
+  obviously fits, without weighing the round.
+- **Forecast.** The march forecast counts the player's own drafted card: Sappers, Guides, a
+  Forced March route and levied troops. It cannot know a rival's card.
+- **Switch.** Cards are on by default (`mutators.cards`) and can be turned off at setup, solo
+  or online. The tutorial hands the player a Levy and teaches it in round 2.
+- **Campaign medals** were re-measured with cards on (`campaign-targets.ts`, 30 seeds):
+  Iron Pass 8/11, Three Sisters 10/15, Four Winds 14/15, Great Lake 12/15, The General 6/9.

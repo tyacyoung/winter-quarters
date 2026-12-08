@@ -1,3 +1,4 @@
+import { doctrineOf } from "./doctrine.js";
 import { describe, expect, it } from "vitest";
 import { previewCasualties } from "./combat.js";
 import { asTerritoryId } from "./ids.js";
@@ -354,6 +355,7 @@ describe("resolveRound", () => {
 
   it("provides an exact casualty preview matching combat math", () => {
     const state = baseState(map);
+    const owner = (id: string) => state.territories.find((tile) => tile.territoryId === id)?.ownerId ?? null;
     const preview = previewMarchAttack({
       map,
       state,
@@ -365,8 +367,8 @@ describe("resolveRound", () => {
     if (!("outcome" in preview)) return;
     expect(preview).toEqual(
       previewCasualties(
-        { troops: 6, riverCrossing: true, denseWoods: false },
-        { troops: 5, entrenched: false, starFort: false },
+        { troops: 6, riverCrossing: true, denseWoods: false, overWater: true, doctrine: doctrineOf(state, owner("t2")) },
+        { troops: 5, entrenched: false, starFort: false, doctrine: doctrineOf(state, owner("t3")) },
       ),
     );
   });

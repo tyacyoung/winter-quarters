@@ -4,8 +4,8 @@ export {
 } from "./personalities.js";
 export type { AiPersonality, PersonalityWeights } from "./personalities.js";
 
-export { generateAiOrders } from "./generate-orders.js";
-export type { GenerateAiOrdersInput } from "./generate-orders.js";
+export { AI_DIFFICULTIES, DEFAULT_AI_DIFFICULTY, generateAiOrders } from "./generate-orders.js";
+export type { AiDifficulty, GenerateAiOrdersInput } from "./generate-orders.js";
 
 export {
   DEFAULT_AI_MUTATORS,

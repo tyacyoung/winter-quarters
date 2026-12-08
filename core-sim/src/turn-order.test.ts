@@ -61,16 +61,12 @@ describe("parseTurnOrderPayload", () => {
     );
   });
 
-  it("rejects a march from a territory that received reinforcements", () => {
+  it("accepts a march from a territory that received reinforcements", () => {
     const input = sampleTurnOrderInput({
       reinforcements: [{ territoryId: "t2", troopCount: 1 }],
       tacticalOrders: [{ type: "march", fromId: "t2", toId: "t3", troopCount: 1 }],
     });
-    expectIssue(
-      parseTurnOrderPayload(input, context),
-      "$.tacticalOrders[0]",
-      "reinforced territory cannot march",
-    );
+    expectOk(parseTurnOrderPayload(input, context));
   });
 
   it("rejects two actions from the same territory", () => {

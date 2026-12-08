@@ -5,7 +5,7 @@
 import { bootstrapAiMatch, seatsFromPersonalities } from "../src/ai/bootstrap.js";
 import { generateAiOrders } from "../src/ai/generate-orders.js";
 import { LONG_WINTER_END_ROUND, LONG_WINTER_START_ROUND } from "../src/hazards.js";
-import { loadCuratedMap } from "../src/maps/catalog.js";
+import { loadLegacyMap as loadCuratedMap } from "../src/maps/legacy.js";
 import { controlPoints } from "../src/reinforcements.js";
 import { resolveRound } from "../src/resolve-round.js";
 

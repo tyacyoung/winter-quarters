@@ -68,8 +68,41 @@ describe("deterministic combat math", () => {
       { role: "attacker", troops: 4 },
       { role: "attacker", troops: 2 },
     ]);
-    expect(results[0]?.troopsOut).toBe(2);
+    // 4 is double 2, so the larger column is overwhelming: it loses 1 instead of 2.
+    expect(results[0]?.troopsOut).toBe(3);
+    expect(results[0]?.overwhelming).toBe(true);
     expect(results[1]?.troopsOut).toBe(0);
+  });
+
+  describe("overwhelming force", () => {
+    it("halves an attacker's losses (rounded up) at double the defender's power", () => {
+      const preview = previewCasualties({ troops: 6 }, { troops: 3 });
+      expect(preview.attacker.overwhelming).toBe(true);
+      expect(preview.attacker.losses).toBe(2);
+      expect(preview.attacker.troopsOut).toBe(4);
+      expect(preview.defender.troopsOut).toBe(0);
+    });
+
+    it("counts entrenchment toward the defender's power", () => {
+      // Entrenched 3 fights as 4, so 6 is short of double and takes full losses.
+      const short = previewCasualties({ troops: 6 }, { troops: 3, entrenched: true });
+      expect(short.attacker.overwhelming).toBe(false);
+      expect(short.attacker.losses).toBe(4);
+      const enough = previewCasualties({ troops: 8 }, { troops: 3, entrenched: true });
+      expect(enough.attacker.overwhelming).toBe(true);
+      expect(enough.attacker.losses).toBe(2);
+    });
+
+    it("leaves even fights and small probes unchanged", () => {
+      expect(previewCasualties({ troops: 5 }, { troops: 3 }).attacker.losses).toBe(3);
+      expect(previewCasualties({ troops: 2 }, { troops: 1 }).attacker.losses).toBe(1);
+    });
+
+    it("never helps a defender", () => {
+      const preview = previewCasualties({ troops: 2 }, { troops: 9 });
+      expect(preview.defender.overwhelming).toBe(false);
+      expect(preview.defender.losses).toBe(2);
+    });
   });
 
   it("is referentially transparent across 100 identical previews", () => {

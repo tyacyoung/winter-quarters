@@ -1,6 +1,7 @@
 import { asPlayerId, asTerritoryId } from "./ids.js";
 import type { PlayerId, TerritoryId } from "./ids.js";
 import type { MapGraph } from "./map-graph.js";
+import { CARD_IDS, CARD_NUMBERS, type CardPlay } from "./cards.js";
 import { findBorder } from "./map-graph.js";
 import { ORDER_CAPS, tacticalOrderCap } from "./order-caps.js";
 import {
@@ -55,15 +56,20 @@ export interface TurnOrderPayload {
   readonly reinforcements: readonly ReinforcementPlacement[];
   readonly tacticalOrders: readonly TacticalOrder[];
   readonly mapPings: readonly MapPing[];
+  /** Cards played this round. Left out when none is. */
+  readonly cards?: readonly CardPlay[];
 }
 
 export interface TurnOrderSchemaContext {
   readonly map: MapGraph;
   readonly playerIds: readonly PlayerId[];
   readonly holdsCommandArsenal: boolean;
+  /** Orders the commander's army allows beyond the usual limit. */
+  readonly extraOrders?: number;
 }
 
-const PAYLOAD_KEYS = ["playerId", "roundNumber", "reinforcements", "tacticalOrders", "mapPings"] as const;
+const PAYLOAD_KEYS = ["playerId", "roundNumber", "reinforcements", "tacticalOrders", "mapPings", "cards"] as const;
+const CARD_KEYS = ["card", "territoryId"] as const;
 const REINFORCEMENT_KEYS = ["territoryId", "troopCount"] as const;
 const MARCH_KEYS = ["type", "fromId", "toId", "troopCount"] as const;
 const ENTRENCH_KEYS = ["type", "territoryId"] as const;
@@ -92,9 +98,9 @@ export function parseTurnOrderPayload(
     record["tacticalOrders"],
     ctx,
     context,
-    reinforcements ?? [],
   );
   const mapPings = parsePings(record["mapPings"], ctx, context.map);
+  const cards = record["cards"] === undefined ? undefined : parseCards(record["cards"], ctx, context.map);
 
   return succeed(ctx, () => ({
     playerId: required(playerId, "$.playerId"),
@@ -102,7 +108,26 @@ export function parseTurnOrderPayload(
     reinforcements: required(reinforcements, "$.reinforcements"),
     tacticalOrders: required(tacticalOrders, "$.tacticalOrders"),
     mapPings: required(mapPings, "$.mapPings"),
+    ...(cards !== undefined && cards.length > 0 ? { cards } : {}),
   }));
+}
+
+function parseCards(value: unknown, ctx: Ctx, map: MapGraph): readonly CardPlay[] | undefined {
+  const items = readArray(value, "$.cards", ctx);
+  if (items === undefined) return undefined;
+  if (items.length > CARD_NUMBERS.playsPerRound) {
+    fail(ctx, "$.cards", `at most ${CARD_NUMBERS.playsPerRound} card a round`);
+  }
+  const plays: CardPlay[] = [];
+  for (let index = 0; index < items.length; index += 1) {
+    const path = `$.cards[${index}]`;
+    const record = readExact(items[index], path, ctx, CARD_KEYS);
+    if (record === undefined) continue;
+    const card = readEnum(record["card"], `${path}.card`, ctx, CARD_IDS);
+    const territoryId = readTerritory(record["territoryId"], `${path}.territoryId`, ctx, map);
+    if (card !== undefined && territoryId !== undefined) plays.push({ card, territoryId });
+  }
+  return plays;
 }
 
 function parseReinforcements(
@@ -148,15 +173,13 @@ function parseTacticalOrders(
   value: unknown,
   ctx: Ctx,
   context: TurnOrderSchemaContext,
-  reinforcements: readonly ReinforcementPlacement[],
 ): readonly TacticalOrder[] | undefined {
   const items = readArray(value, "$.tacticalOrders", ctx);
   if (items === undefined) return undefined;
-  const cap = tacticalOrderCap(context.holdsCommandArsenal);
+  const cap = tacticalOrderCap(context.holdsCommandArsenal) + (context.extraOrders ?? 0);
   if (items.length > cap) {
     fail(ctx, "$.tacticalOrders", `at most ${cap} tactical orders`);
   }
-  const reinforced = new Set(reinforcements.map((placement) => placement.territoryId as string));
   const acted = new Set<string>();
   const orders: TacticalOrder[] = [];
   for (let index = 0; index < items.length; index += 1) {
@@ -165,9 +188,6 @@ function parseTacticalOrders(
     const actor = order.type === "march" ? order.fromId : order.territoryId;
     if (acted.has(actor)) fail(ctx, `$.tacticalOrders[${index}]`, "territory already ordered");
     acted.add(actor);
-    if (order.type === "march" && reinforced.has(order.fromId)) {
-      fail(ctx, `$.tacticalOrders[${index}]`, "reinforced territory cannot march");
-    }
     orders.push(order);
   }
   return orders;

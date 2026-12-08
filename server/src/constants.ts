@@ -7,6 +7,25 @@ export const QUICK_PLAY_MS = 35_000;
  */
 export const GRACE_MS = 2_000;
 
+/**
+ * How long an Async Friends table holds a seat for a commander who is not connected before
+ * the AI takes it for good. Friends tables have no clock: a war can be played a round at a
+ * time over several days, so closing the tab must not cost anybody their seat.
+ */
+export const FRIENDS_RECONNECT_MS = 72 * 60 * 60 * 1000;
+
+/**
+ * Once a Friends commander has been away this long, anyone else at the table may ask the AI
+ * to cover the seat so the round can go on. The commander takes it back when they return.
+ */
+export const FRIENDS_COVER_AFTER_MS = 60_000;
+
+/** Tables nobody has touched for this long are forgotten. */
+export const FRIENDS_TABLE_TTL_MS = 14 * 24 * 60 * 60 * 1000;
+export const LIVE_TABLE_TTL_MS = 10 * 60 * 1000;
+export const FINISHED_TABLE_TTL_MS = 60 * 60 * 1000;
+export const EMPTY_ROOM_TTL_MS = 24 * 60 * 60 * 1000;
+
 /** Visible 3-2-1 countdown after a multiplayer table fills, before planning opens. */
 export const MATCH_START_COUNTDOWN_MS = 3_000;
 
@@ -15,9 +34,6 @@ export const ROOM_CODE_LENGTH = 4;
 
 export const ROOM_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 
-/**
- * Wilderness Fog bands. Exact counts stay on your tiles and anything you border.
- * 1–3 Low, 4–7 Med, 8+ High. A starting stack of 6 reads as Med.
- */
-export const FOG_LOW_MAX = 3;
-export const FOG_MED_MAX = 7;
+
+/** Minimum gap between one seat's emotes. */
+export const EMOTE_COOLDOWN_MS = 1_200;

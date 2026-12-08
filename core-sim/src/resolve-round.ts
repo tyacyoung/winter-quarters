@@ -1,6 +1,8 @@
 import {
+  assaultLosses,
   attackerPower,
   defenderPower,
+  isOverwhelming,
   previewCasualties,
   resolveBorderClash,
   roundNearest,
@@ -11,7 +13,9 @@ import type { PlayerId, TerritoryId } from "./ids.js";
 import type { MapGraph } from "./map-graph.js";
 import { findBorder } from "./map-graph.js";
 import type { MatchState, TerritoryState } from "./match-state.js";
-import { evaluateMarchPassability } from "./passability.js";
+import { doctrineOf } from "./doctrine.js";
+import { CARD_NUMBERS, cardDraws, cardsOn, licenceFor, spend, takeCards, type CardId } from "./cards.js";
+import { evaluateCardMarch, type MarchLicence } from "./passability.js";
 import type { SchemaIssue } from "./schema.js";
 import type { TurnOrderPayload } from "./turn-order.js";
 import { validateAllOrders } from "./validate-orders.js";
@@ -35,6 +39,19 @@ interface PendingMarch {
   troops: number;
   riverCrossing: boolean;
   denseWoods: boolean;
+  overWater: boolean;
+  /** Sappers ride with this column: the works it attacks count for nothing. */
+  sappers: boolean;
+}
+
+/** Cards in force this round, by the territory each was played on. */
+interface CardsInForce {
+  readonly ambush: ReadonlySet<string>;
+  readonly redoubt: ReadonlySet<string>;
+  readonly rearguard: ReadonlySet<string>;
+  readonly winterStores: ReadonlySet<string>;
+  /** Territories taken from another commander, counted per captor. */
+  readonly conquests: Map<string, number>;
 }
 
 interface MutableTerritory {
@@ -66,6 +83,32 @@ export function resolveRound(input: ResolutionInput): ResolutionResult {
     a.playerId < b.playerId ? -1 : a.playerId > b.playerId ? 1 : 0,
   );
 
+  // Cards are turned over with the orders. Only the holder of a territory may protect it.
+  const cardEvents: DispatchEvent[] = [];
+  const played = new Map<string, CardId[]>();
+  const byCard = (card: CardId) => {
+    const ids = new Set<string>();
+    for (const payload of sortedOrders) {
+      for (const play of payload.cards ?? []) if (play.card === card) ids.add(`${payload.playerId}|${play.territoryId}`);
+    }
+    return ids;
+  };
+  for (const payload of sortedOrders) {
+    for (const play of payload.cards ?? []) {
+      played.set(payload.playerId, [...(played.get(payload.playerId) ?? []), play.card]);
+      cardEvents.push({ type: "EVENT_CARD", playerId: payload.playerId, card: play.card, territoryId: play.territoryId });
+    }
+  }
+  const marchCards = { sappers: byCard("sappers") };
+  const ownTiles = (card: CardId) => new Set([...byCard(card)].map((key) => key.split("|")[1]!));
+  const inForce: CardsInForce = {
+    ambush: ownTiles("ambush"),
+    redoubt: ownTiles("redoubt"),
+    rearguard: ownTiles("rearguard"),
+    winterStores: ownTiles("winter_stores"),
+    conquests: new Map(),
+  };
+
   // Step 1 — Entrench, then reinforce.
   for (const payload of sortedOrders) {
     for (const order of payload.tacticalOrders) {
@@ -79,8 +122,14 @@ export function resolveRound(input: ResolutionInput): ResolutionResult {
         territoryId: order.territoryId,
       });
     }
+    // A redoubt is thrown up overnight: the garrison is dug in without an order for it.
+    for (const play of payload.cards ?? []) {
+      const tile = play.card === "redoubt" ? tiles.get(play.territoryId) : undefined;
+      if (tile !== undefined && tile.ownerId === payload.playerId) tile.isEntrenched = true;
+    }
   }
   events.sort(compareEntrench);
+  events.unshift(...cardEvents);
 
   const reinforceEvents: DispatchEvent[] = [];
   for (const payload of sortedOrders) {
@@ -98,9 +147,25 @@ export function resolveRound(input: ResolutionInput): ResolutionResult {
       });
     }
   }
+  // A levy musters after the regular militia, in the territory named on the card.
+  for (const payload of sortedOrders) {
+    for (const play of payload.cards ?? []) {
+      if (play.card !== "levy") continue;
+      const tile = tiles.get(play.territoryId);
+      if (tile === undefined) continue;
+      tile.troopCount += CARD_NUMBERS.levyTroops;
+      reinforceEvents.push({
+        type: "EVENT_REINFORCE",
+        playerId: payload.playerId,
+        territoryId: play.territoryId,
+        troopCount: CARD_NUMBERS.levyTroops,
+      });
+    }
+  }
   events.push(...reinforceEvents);
 
   // Collect marches and deduct departing troops (garrison already validated).
+  const ownerAtStart = new Map(input.state.territories.map((territory) => [territory.territoryId as string, territory.ownerId]));
   const pending: PendingMarch[] = [];
   for (const payload of sortedOrders) {
     for (const order of payload.tacticalOrders) {
@@ -108,12 +173,14 @@ export function resolveRound(input: ResolutionInput): ResolutionResult {
       const tile = tiles.get(order.fromId);
       if (tile === undefined) continue;
       tile.troopCount -= order.troopCount;
-      const pass = evaluateMarchPassability(
+      const pass = evaluateCardMarch(
         input.map,
         input.state.activeHazards,
         order.fromId,
         order.toId,
         order.troopCount,
+        licenceFor(payload.cards, order.fromId),
+        (id) => ownerAtStart.get(id) === payload.playerId,
       );
       pending.push({
         playerId: payload.playerId,
@@ -122,6 +189,8 @@ export function resolveRound(input: ResolutionInput): ResolutionResult {
         troops: order.troopCount,
         riverCrossing: pass.riverCrossing,
         denseWoods: pass.denseWoods,
+        overWater: pass.overWater === true,
+        sappers: marchCards.sappers.has(`${payload.playerId}|${order.fromId}`),
       });
     }
   }
@@ -163,7 +232,13 @@ export function resolveRound(input: ResolutionInput): ResolutionResult {
             ? { a: march, b: reverse }
             : { a: reverse, b: march };
 
-    const clash = resolveBorderClash(ordered.a.troops, ordered.b.troops, riverCrossing === true);
+    const clash = resolveBorderClash(
+      ordered.a.troops,
+      ordered.b.troops,
+      riverCrossing === true,
+      doctrineOf(input.state, ordered.a.playerId),
+      doctrineOf(input.state, ordered.b.playerId),
+    );
     events.push({
       type: "EVENT_BORDER_CLASH",
       territoryA: ordered.a.fromId,
@@ -215,6 +290,16 @@ export function resolveRound(input: ResolutionInput): ResolutionResult {
     combatMarches.push(march);
   }
 
+  // A bombardment falls on whoever is still standing there once the columns have left.
+  for (const payload of sortedOrders) {
+    for (const play of payload.cards ?? []) {
+      if (play.card !== "bombardment") continue;
+      const tile = tiles.get(play.territoryId);
+      if (tile === undefined || tile.ownerId === payload.playerId) continue;
+      tile.troopCount = Math.max(1, tile.troopCount - CARD_NUMBERS.bombardLoss);
+    }
+  }
+
   // Step 4 — Single and multi-way battles.
   const byTarget = new Map<string, PendingMarch[]>();
   for (const march of combatMarches) {
@@ -227,11 +312,11 @@ export function resolveRound(input: ResolutionInput): ResolutionResult {
     const attackers = (byTarget.get(targetId) ?? []).sort(compareMarch);
     const dest = tiles.get(targetId);
     if (dest === undefined || attackers.length === 0) continue;
-    resolveBattle(input.map, tiles, targetId as TerritoryId, dest, attackers, events);
+    resolveBattle(input.map, input.state, tiles, targetId as TerritoryId, dest, attackers, events, inForce);
   }
 
   // Blizzard / Long Winter attrition on un-entrenched stacks of 4+.
-  applyWeatherAttrition(tiles, input.state.activeHazards);
+  applyWeatherAttrition(tiles, input.state.activeHazards, input.state, inForce.winterStores);
 
   for (const tile of tiles.values()) {
     if (tile.troopCount < 1) tile.troopCount = 1;
@@ -249,6 +334,25 @@ export function resolveRound(input: ResolutionInput): ResolutionResult {
     }));
 
   const end = evaluateEndOfRound(input.state, input.map, input.state.players, snapshot);
+
+  // Played cards leave the hand; then whatever the round earned is dealt.
+  const draws = cardDraws({
+    state: input.state,
+    map: input.map,
+    players: end.players.map((player) => ({ ...player, cards: spend(player.cards ?? [], played.get(player.playerId) ?? []) })),
+    territories: end.territories,
+    conquests: inForce.conquests,
+  });
+  const dealt = cardsOn(input.state)
+    ? end.players.map(({ spies: _spent, ...player }) => ({
+        ...player,
+        ...((played.get(player.playerId) ?? []).includes("spies") ? { spies: true } : {}),
+        cards: takeCards(
+          spend(player.cards ?? [], played.get(player.playerId) ?? []),
+          draws.filter((draw) => draw.playerId === player.playerId).map((draw) => draw.card),
+        ),
+      }))
+    : end.players;
 
   const nextRound = input.state.roundNumber + 1;
   const weather = generateWeather({
@@ -273,7 +377,7 @@ export function resolveRound(input: ResolutionInput): ResolutionResult {
     ...input.state,
     roundNumber: nextRound,
     phase: "forecast",
-    players: end.players,
+    players: dealt,
     territories: finalTerritories,
     activeHazards: weather.activeHazards,
     forecastHazards: weather.forecastHazards,
@@ -290,39 +394,53 @@ export function previewMarchAttack(input: {
   readonly fromId: TerritoryId;
   readonly toId: TerritoryId;
   readonly attackerTroops: number;
+  /** What the attacker's own card adds to this march, when one is played on it. */
+  readonly licence?: MarchLicence;
+  readonly sappers?: boolean;
 }): CasualtyPreview | { readonly ok: false; readonly reason: string } {
-  const pass = evaluateMarchPassability(
+  const marcher = input.state.territories.find((territory) => territory.territoryId === input.fromId)?.ownerId ?? null;
+  const pass = evaluateCardMarch(
     input.map,
     input.state.activeHazards,
     input.fromId,
     input.toId,
     input.attackerTroops,
+    input.licence ?? {},
+    (id) => marcher !== null && input.state.territories.find((territory) => territory.territoryId === id)?.ownerId === marcher,
   );
   if (!pass.ok) return { ok: false, reason: pass.reason ?? "illegal march" };
   const dest = input.state.territories.find((territory) => territory.territoryId === input.toId);
   if (dest === undefined) return { ok: false, reason: "unknown territory" };
   const node = input.map.territories.find((territory) => territory.id === input.toId);
+  const origin = input.state.territories.find((territory) => territory.territoryId === input.fromId);
   return previewCasualties(
     {
       troops: input.attackerTroops,
       riverCrossing: pass.riverCrossing,
       denseWoods: pass.denseWoods,
+      overWater: pass.overWater === true,
+      doctrine: input.sappers
+        ? { ...doctrineOf(input.state, origin?.ownerId ?? null), siege: 1 }
+        : doctrineOf(input.state, origin?.ownerId ?? null),
     },
     {
       troops: dest.troopCount,
       entrenched: dest.isEntrenched,
       starFort: node?.landmark === "star_fort",
+      doctrine: doctrineOf(input.state, dest.ownerId),
     },
   );
 }
 
 function resolveBattle(
   map: MapGraph,
+  state: MatchState,
   tiles: Map<string, MutableTerritory>,
   targetId: TerritoryId,
   dest: MutableTerritory,
   attackers: readonly PendingMarch[],
   events: DispatchEvent[],
+  cards: CardsInForce,
 ): void {
   const node = map.territories.find((territory) => territory.id === targetId);
   const byPlayer = new Map<string, PendingMarch[]>();
@@ -338,8 +456,14 @@ function resolveBattle(
     const troops = marches.reduce((sum, march) => sum + march.troops, 0);
     const riverCrossing = marches.some((march) => march.riverCrossing);
     const denseWoods = marches.some((march) => march.denseWoods);
-    const atk = attackerPower(troops, riverCrossing, denseWoods);
+    const doctrine = doctrineOf(state, playerId);
+    const overWater = marches.some((march) => march.overWater);
+    // An ambush thins the column before it reaches the line; those men count as its losses.
+    const ambushed = cards.ambush.has(targetId) ? Math.min(troops, CARD_NUMBERS.ambushLoss) : 0;
+    const atk = attackerPower(troops - ambushed, riverCrossing, denseWoods, doctrine, overWater);
     return {
+      doctrine,
+      siege: marches.some((march) => march.sappers) ? 1 : doctrine.siege,
       playerId: playerId as PlayerId,
       origins: marches.map((march) => ({ fromId: march.fromId, troops: march.troops })),
       troopsIn: troops,
@@ -348,11 +472,10 @@ function resolveBattle(
     };
   });
 
-  const defPower = defenderPower(
-    dest.troopCount,
-    dest.isEntrenched,
-    node?.landmark === "star_fort",
-  );
+  const defenderDoctrine = doctrineOf(state, dest.ownerId);
+  const starFort = node?.landmark === "star_fort" || cards.redoubt.has(targetId);
+  const defenderBefore = dest.ownerId;
+  const defPower = defenderPower(dest.troopCount, dest.isEntrenched, starFort, defenderDoctrine);
   const attackerPowerSum = attackSides.reduce((sum, side) => sum + side.power, 0);
 
   // Attackers fight the garrison, not each other. Defender takes the combined assault.
@@ -362,9 +485,15 @@ function resolveBattle(
     effectivePower: defPower,
     losses: Math.min(dest.troopCount, roundNearest(attackerPowerSum)),
     troopsOut: dest.troopCount - Math.min(dest.troopCount, roundNearest(attackerPowerSum)),
+    overwhelming: false,
   };
   const attackerResults: CombatSideResult[] = attackSides.map((side) => {
-    const combatLosses = Math.min(side.troopsAfterAttrition, roundNearest(defPower));
+    // Attackers each face the garrison alone, so overwhelming force is judged against it.
+    // A siege train sees less of the works than the other columns do.
+    const facing = defenderPower(dest.troopCount, dest.isEntrenched, starFort, defenderDoctrine, side.siege);
+    const ratio = side.doctrine.overwhelmRatio;
+    const overwhelming = isOverwhelming(side.power, facing, ratio);
+    const combatLosses = Math.min(side.troopsAfterAttrition, assaultLosses(roundNearest(facing), side.power, facing, ratio));
     const attritionLoss = side.troopsIn - side.troopsAfterAttrition;
     return {
       troopsIn: side.troopsIn,
@@ -372,6 +501,7 @@ function resolveBattle(
       effectivePower: side.power,
       losses: attritionLoss + combatLosses,
       troopsOut: side.troopsAfterAttrition - combatLosses,
+      overwhelming,
     };
   });
 
@@ -449,6 +579,22 @@ function resolveBattle(
     dest.ownerId = ownerId;
     dest.troopCount = garrison;
     dest.isEntrenched = false;
+    if (defenderBefore !== null) {
+      cards.conquests.set(top.playerId, (cards.conquests.get(top.playerId) ?? 0) + 1);
+      // A rearguard gets half the garrison away to the nearest land its side still holds.
+      const retreating = cards.rearguard.has(targetId) ? Math.floor(defenderResult.troopsIn / 2) : 0;
+      const refuge =
+        retreating > 0
+          ? map.edges
+              .map((edge) => (edge.fromId === targetId ? edge.toId : edge.toId === targetId ? edge.fromId : null))
+              .filter((id): id is TerritoryId => id !== null && tiles.get(id)?.ownerId === defenderBefore)
+              .sort()[0]
+          : undefined;
+      if (refuge !== undefined) {
+        tiles.get(refuge)!.troopCount += retreating;
+        battleSides[0] = { ...battleSides[0]!, troopsOut: retreating, losses: defenderResult.troopsIn - retreating };
+      }
+    }
     // Non-winning attackers never enter the tile — survivors march home.
     for (const entry of survivingAttackers) {
       if (entry.playerId === top.playerId) continue;
@@ -564,6 +710,8 @@ function bounceHome(
 function applyWeatherAttrition(
   tiles: Map<string, MutableTerritory>,
   hazards: MatchState["activeHazards"],
+  state: MatchState,
+  supplied: ReadonlySet<string>,
 ): void {
   const sealed = new Set<string>();
   for (const hazard of hazards) {
@@ -573,7 +721,8 @@ function applyWeatherAttrition(
   }
   for (const tile of tiles.values()) {
     if (!sealed.has(tile.territoryId)) continue;
-    if (tile.isEntrenched) continue;
+    if (tile.isEntrenched || supplied.has(tile.territoryId)) continue;
+    if (doctrineOf(state, tile.ownerId).pathfinder) continue;
     if (tile.troopCount >= 4) tile.troopCount -= 1;
     if (tile.troopCount < 1) tile.troopCount = 1;
   }

@@ -6,6 +6,7 @@ import {
   evaluateEndOfRound,
   evaluateVictory,
   evaluateWinterArmistice,
+  LANDMARK_DOMINION_EARLIEST_ROUND,
   markEliminations,
 } from "./victory.js";
 import { loadResolutionMap } from "./testing/resolution-fixtures.js";
@@ -45,17 +46,28 @@ describe("victory and underdog", () => {
     expect(evaluateVictory(state, map, state.players, territories)).toBe(P1);
   });
 
+  // Map has star_fort t2, arsenal t3, harbor t4 — all three held by P1.
+  const threeLandmarks = [
+    { territoryId: asTerritoryId("t1"), ownerId: P1, troopCount: 2, isEntrenched: false },
+    { territoryId: asTerritoryId("t2"), ownerId: P1, troopCount: 2, isEntrenched: false },
+    { territoryId: asTerritoryId("t3"), ownerId: P1, troopCount: 2, isEntrenched: false },
+    { territoryId: asTerritoryId("t4"), ownerId: P1, troopCount: 2, isEntrenched: false },
+    { territoryId: asTerritoryId("t5"), ownerId: P2, troopCount: 2, isEntrenched: false },
+  ];
+
   it("wins landmark dominion with 3 landmarks", () => {
-    const state = baseState(map, { victoryMode: "landmark_dominion" });
-    // Map has star_fort t2, arsenal t3, harbor t4 — give all three to P1.
-    const territories = [
-      { territoryId: asTerritoryId("t1"), ownerId: P1, troopCount: 2, isEntrenched: false },
-      { territoryId: asTerritoryId("t2"), ownerId: P1, troopCount: 2, isEntrenched: false },
-      { territoryId: asTerritoryId("t3"), ownerId: P1, troopCount: 2, isEntrenched: false },
-      { territoryId: asTerritoryId("t4"), ownerId: P1, troopCount: 2, isEntrenched: false },
-      { territoryId: asTerritoryId("t5"), ownerId: P2, troopCount: 2, isEntrenched: false },
-    ];
-    expect(evaluateVictory(state, map, state.players, territories)).toBe(P1);
+    const state = baseState(map, {
+      victoryMode: "landmark_dominion",
+      roundNumber: LANDMARK_DOMINION_EARLIEST_ROUND,
+    });
+    expect(evaluateVictory(state, map, state.players, threeLandmarks)).toBe(P1);
+  });
+
+  it("does not award landmark dominion before rivals have had time to answer", () => {
+    for (let round = 1; round < LANDMARK_DOMINION_EARLIEST_ROUND; round += 1) {
+      const state = baseState(map, { victoryMode: "landmark_dominion", roundNumber: round });
+      expect(evaluateVictory(state, map, state.players, threeLandmarks)).toBeNull();
+    }
   });
 
   it("grants a one-time underdog cache against a 10+ territory leader", () => {

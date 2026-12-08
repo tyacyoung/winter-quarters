@@ -1,37 +1,46 @@
-import appalachianRidge from "../../maps/appalachian-ridge.json" with { type: "json" };
-import chesapeakeBay from "../../maps/chesapeake-bay.json" with { type: "json" };
-import frozenFrontier from "../../maps/frozen-frontier.json" with { type: "json" };
-import hudsonNarrows from "../../maps/hudson-narrows.json" with { type: "json" };
-import soundArchipelago from "../../maps/sound-archipelago.json" with { type: "json" };
-import starFortCrossroads from "../../maps/star-fort-crossroads.json" with { type: "json" };
-import tidewaterPeninsula from "../../maps/tidewater-peninsula.json" with { type: "json" };
-import twinRivers from "../../maps/twin-rivers.json" with { type: "json" };
+import fourWinds from "../../maps/four-winds.json" with { type: "json" };
+import greatLake from "../../maps/great-lake.json" with { type: "json" };
+import horseshoeBay from "../../maps/horseshoe-bay.json" with { type: "json" };
+import ironPass from "../../maps/iron-pass.json" with { type: "json" };
+import theCrossing from "../../maps/the-crossing.json" with { type: "json" };
+import threeSisters from "../../maps/three-sisters.json" with { type: "json" };
+import fiveFingers from "../../maps/five-fingers.json" with { type: "json" };
+import theWheel from "../../maps/the-wheel.json" with { type: "json" };
+import theSkerries from "../../maps/the-skerries.json" with { type: "json" };
+import theCauseway from "../../maps/the-causeway.json" with { type: "json" };
+import theTrident from "../../maps/the-trident.json" with { type: "json" };
 import type { MapGraph } from "../map-graph.js";
 import { parseMapGraph } from "../map-graph.js";
 
-/** Launch pool order from the game design document. */
+/** The maps on offer, in the order the picker shows them. Painted by maps/atlas.mjs. */
 export const CURATED_MAP_IDS = [
-  "twin-rivers",
-  "sound-archipelago",
-  "appalachian-ridge",
-  "tidewater-peninsula",
-  "star-fort-crossroads",
-  "hudson-narrows",
-  "chesapeake-bay",
-  "frozen-frontier",
+  "the-crossing",
+  "horseshoe-bay",
+  "three-sisters",
+  "iron-pass",
+  "four-winds",
+  "great-lake",
+  "five-fingers",
+  "the-wheel",
+  "the-skerries",
+  "the-causeway",
+  "the-trident",
 ] as const;
 
 export type CuratedMapId = (typeof CURATED_MAP_IDS)[number];
 
 const RAW_CURATED_MAPS: Record<CuratedMapId, unknown> = {
-  "twin-rivers": twinRivers,
-  "sound-archipelago": soundArchipelago,
-  "appalachian-ridge": appalachianRidge,
-  "tidewater-peninsula": tidewaterPeninsula,
-  "star-fort-crossroads": starFortCrossroads,
-  "hudson-narrows": hudsonNarrows,
-  "chesapeake-bay": chesapeakeBay,
-  "frozen-frontier": frozenFrontier,
+  "the-crossing": theCrossing,
+  "horseshoe-bay": horseshoeBay,
+  "three-sisters": threeSisters,
+  "iron-pass": ironPass,
+  "four-winds": fourWinds,
+  "great-lake": greatLake,
+  "five-fingers": fiveFingers,
+  "the-wheel": theWheel,
+  "the-skerries": theSkerries,
+  "the-causeway": theCauseway,
+  "the-trident": theTrident,
 };
 
 export function getRawCuratedMap(id: CuratedMapId): unknown {

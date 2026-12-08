@@ -10,13 +10,30 @@
  * freezing one of your borders, and a major battle resolving.
  */
 
-export type HapticCue = "lockIn" | "blizzardFreeze" | "majorBattle";
+export type HapticCue =
+  | "lockIn"
+  | "blizzardFreeze"
+  | "majorBattle"
+  | "tick"
+  | "card"
+  | "capture"
+  | "loss"
+  | "refuse"
+  | "victory"
+  | "defeat";
 
 /** On/off milliseconds, the shape VibrationEffect.createWaveform expects. */
 const PATTERNS: Record<HapticCue, readonly number[]> = {
   lockIn: [16],
   blizzardFreeze: [12, 40, 26],
   majorBattle: [22, 32, 18],
+  tick: [6],
+  card: [10, 30, 14],
+  capture: [14, 24, 28],
+  loss: [36],
+  refuse: [8, 36, 8],
+  victory: [18, 50, 18, 50, 60],
+  defeat: [60, 80, 30],
 };
 
 export function pulse(cue: HapticCue): void {

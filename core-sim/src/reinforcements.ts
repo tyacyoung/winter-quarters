@@ -1,6 +1,7 @@
 import type { PlayerId } from "./ids.js";
 import type { MapGraph } from "./map-graph.js";
 import type { MatchState } from "./match-state.js";
+import { doctrineOf } from "./doctrine.js";
 
 export const BASE_REINFORCEMENT_MINIMUM = 3;
 export const TERRITORIES_PER_REINFORCEMENT = 3;
@@ -13,9 +14,10 @@ export function reinforcementIncome(
   playerId: PlayerId,
 ): number {
   const owned = state.territories.filter((territory) => territory.ownerId === playerId);
+  const doctrine = doctrineOf(state, playerId);
   const fromTerritories = Math.max(
-    BASE_REINFORCEMENT_MINIMUM,
-    Math.floor(owned.length / TERRITORIES_PER_REINFORCEMENT),
+    doctrine.incomeFloor,
+    Math.floor((owned.length + doctrine.incomeLand) / TERRITORIES_PER_REINFORCEMENT),
   );
 
   let bonus = 0;

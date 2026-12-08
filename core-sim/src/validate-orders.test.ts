@@ -7,6 +7,7 @@ import {
   emptyOrders,
   loadResolutionMap,
 } from "./testing/resolution-fixtures.js";
+import { resolveRound } from "./resolve-round.js";
 import { validateOrders } from "./validate-orders.js";
 
 describe("validateOrders", () => {
@@ -18,24 +19,46 @@ describe("validateOrders", () => {
     expect(validateOrders(state, map, orders).ok).toBe(true);
   });
 
-  it("rejects anti-teleport marches from a reinforced territory", () => {
-    const state = baseState(map);
-    const income = emptyOrders(state, map, P1).reinforcements[0]!;
-    const orders = emptyOrders(state, map, P1, {
-      reinforcements: [income],
-      tacticalOrders: [
-        {
-          type: "march",
-          fromId: income.territoryId,
-          toId: asTerritoryId("t2"),
-          troopCount: 1,
-        },
+  describe("a territory that takes militia", () => {
+    const state = baseState(map, {
+      territories: [
+        { territoryId: asTerritoryId("t1"), ownerId: P1, troopCount: 4, isEntrenched: false },
+        { territoryId: asTerritoryId("t2"), ownerId: P1, troopCount: 4, isEntrenched: false },
+        { territoryId: asTerritoryId("t3"), ownerId: P2, troopCount: 5, isEntrenched: false },
+        { territoryId: asTerritoryId("t4"), ownerId: P2, troopCount: 3, isEntrenched: false },
+        { territoryId: asTerritoryId("t5"), ownerId: P2, troopCount: 3, isEntrenched: false },
       ],
     });
-    // If income landed on t1 and t1≠t2, march from t1 fails anti-teleport.
-    const result = validateOrders(state, map, orders);
-    expect(result.ok).toBe(false);
-    expect(result.issues.some((issue) => issue.message.includes("reinforced"))).toBe(true);
+    const income = emptyOrders(state, map, P1).reinforcements[0]!.troopCount;
+    const ordersMarching = (troopCount: number) =>
+      emptyOrders(state, map, P1, {
+        reinforcements: [{ territoryId: asTerritoryId("t1"), troopCount: income }],
+        tacticalOrders: [{ type: "march", fromId: asTerritoryId("t1"), toId: asTerritoryId("t2"), troopCount }],
+      });
+
+    it("may still march with the troops that were already there", () => {
+      expect(validateOrders(state, map, ordersMarching(3)).ok).toBe(true);
+    });
+
+    it("may send the new militia too, as long as one troop stays", () => {
+      expect(validateOrders(state, map, ordersMarching(3 + income)).ok).toBe(true);
+      const result = validateOrders(state, map, ordersMarching(4 + income));
+      expect(result.ok).toBe(false);
+      expect(result.issues.some((issue) => issue.message.includes("garrison"))).toBe(true);
+    });
+
+    it("keeps the new militia at home when the march leaves", () => {
+      const resolved = resolveRound({
+        state,
+        map,
+        orders: [ordersMarching(3), emptyOrders(state, map, P2)],
+      });
+      expect(resolved.ok).toBe(true);
+      if (!resolved.ok) return;
+      const tile = (id: string) => resolved.state.territories.find((t) => t.territoryId === id)!;
+      expect(tile("t1").troopCount).toBe(1 + income);
+      expect(tile("t2").troopCount).toBe(4 + 3);
+    });
   });
 
   it("rejects marches that leave no garrison", () => {

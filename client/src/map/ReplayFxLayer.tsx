@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { Fragment, createContext, useContext, useEffect, useState } from "react";
 import type {
   BattleSide,
   CasualtySide,
@@ -7,14 +7,22 @@ import type {
   PlayerId,
   TerritoryId,
 } from "@winter-quarters/core-sim";
+import { CARDS } from "@winter-quarters/core-sim";
+import type { BeatKind, RevealedMarch } from "../game/dispatchReplay";
 import { FACTION_THEMES } from "../theme/factions";
 import { curvedArrowPath, type TerritoryGeom } from "./geometry";
 
-/** One beat of the Dispatch Replay: which event to act out, and for how long. */
+/** One beat of the Dispatch Replay: what to act out, and for how long. */
 export interface ReplayFx {
   /** Unique per beat (not per event index), so repeats across rounds still restart. */
   readonly key: number;
-  readonly event: DispatchEvent;
+  readonly kind: BeatKind;
+  /** The events shown together in this beat (several for routine ones, one for a fight). */
+  readonly events: readonly DispatchEvent[];
+  /** For the opening beat: every march in the round, drawn at once. */
+  readonly marches: readonly RevealedMarch[];
+  /** After the opening beat: columns still waiting on their arrows while this beat plays. */
+  readonly pending: readonly RevealedMarch[];
   readonly beatMs: number;
 }
 
@@ -35,7 +43,11 @@ interface ReplayFxLayerProps {
   readonly geom: ReadonlyMap<TerritoryId, TerritoryGeom>;
   readonly state: MatchState;
   readonly bounds: Bounds;
+  /** Badge scale shared with the map tokens, so replay pieces match what they land on. */
+  readonly u?: number;
 }
+
+const FxScale = createContext(1);
 
 const FONT = "Source Sans 3, sans-serif";
 const INK = "#10202f";
@@ -114,19 +126,20 @@ function Ripple(props: { at: Pt; p: number; color: string; maxR: number; width?:
 
 function FloatText(props: { at: Pt; p: number; text: string; color: string; size?: number }) {
   const { at, p } = props;
+  const u = useContext(FxScale);
   const opacity = envelope(p, 0.2, 0.7);
   if (opacity <= 0) return null;
   return (
     <text
       x={at.x}
-      y={at.y - easeOut(p) * 0.4}
+      y={at.y - easeOut(p) * 0.4 * u}
       textAnchor="middle"
-      fontSize={props.size ?? 0.27}
+      fontSize={(props.size ?? 0.27) * u}
       fontWeight={800}
       fontFamily={FONT}
       fill={props.color}
       stroke={INK}
-      strokeWidth={0.06}
+      strokeWidth={0.06 * u}
       strokeLinejoin="round"
       paintOrder="stroke"
       opacity={opacity}
@@ -144,10 +157,11 @@ function Token(props: {
   scale?: number;
   opacity?: number;
 }) {
+  const u = useContext(FxScale);
   const opacity = props.opacity ?? 1;
   if (opacity <= 0) return null;
   return (
-    <g transform={`translate(${props.at.x} ${props.at.y}) scale(${props.scale ?? 1})`} opacity={opacity}>
+    <g transform={`translate(${props.at.x} ${props.at.y}) scale(${(props.scale ?? 1) * u})`} opacity={opacity}>
       <circle r={0.2} fill={props.fill} stroke={props.stroke} strokeWidth={0.05} />
       <text
         textAnchor="middle"
@@ -165,8 +179,9 @@ function Token(props: {
 
 function Burst(props: { at: Pt; p: number; color: string; size: number }) {
   const { at, p } = props;
+  const u = useContext(FxScale);
   if (p <= 0 || p >= 1) return null;
-  const grow = easeOut(clamp01(p / 0.5));
+  const grow = easeOut(clamp01(p / 0.5)) * u;
   const opacity = p < 0.45 ? 1 : (1 - p) / 0.55;
   return (
     <g transform={`translate(${at.x} ${at.y}) rotate(${p * 28})`} opacity={opacity}>
@@ -188,7 +203,8 @@ function Banner(props: { at: Pt; p: number; text: string; fill: string }) {
   const { at, p } = props;
   const opacity = envelope(p, 0.14, 0.86);
   if (opacity <= 0) return null;
-  const scale = easeOutBack(clamp01(p / 0.2));
+  const u = useContext(FxScale);
+  const scale = easeOutBack(clamp01(p / 0.2)) * u;
   const width = 0.4 + props.text.length * 0.16;
   return (
     <g transform={`translate(${at.x} ${at.y}) scale(${scale})`} opacity={opacity}>
@@ -244,7 +260,137 @@ export function ReplayFxLayer(props: ReplayFxLayerProps) {
 
   return (
     <g className="replay-fx" pointerEvents="none">
-      {renderEvent(fx.event, t, props)}
+      <FxScale.Provider value={props.u ?? 1}>
+        {fx.kind === "reveal" ? (
+          <OrdersReveal marches={fx.marches} t={t} layer={props} />
+        ) : (
+          <>
+            {fx.pending.map((march, index) => (
+              <MarchArrow key={`wait-${index}`} march={march} draw={1} pop={1} opacity={0.82} layer={props} />
+            ))}
+            {fx.events.map((event, index) => (
+              <Fragment key={index}>{renderEvent(event, t, props)}</Fragment>
+            ))}
+          </>
+        )}
+      </FxScale.Provider>
+    </g>
+  );
+}
+
+/** How far along its arrow a column waits until its turn comes. */
+const PARK = 0.34;
+/** How far along the curve the arrow is drawn; the head stops short of the target's badge. */
+const REACH = 0.8;
+
+/**
+ * One ordered march: the arrow, and the column standing on it. `draw` runs 0 to 1 as the
+ * arrow is drawn out of its territory; `chip` moves the column along from where it waits.
+ */
+function MarchArrow(props: {
+  march: Pick<RevealedMarch, "playerId" | "fromId" | "toId" | "troops">;
+  draw: number;
+  /** Scale of the column's badge as it steps out, 0 to 1. */
+  pop: number;
+  opacity: number;
+  layer: ReplayFxLayerProps;
+  /** Hide the waiting column when the beat is moving it itself. */
+  bare?: boolean;
+}) {
+  const { march, draw, layer } = props;
+  const u = useContext(FxScale);
+  if (props.opacity <= 0) return null;
+  const from = layer.geom.get(march.fromId)?.centroid;
+  const to = layer.geom.get(march.toId)?.centroid;
+  if (!from || !to) return null;
+  const colors = playerColors(layer.state, march.playerId);
+  const d = curvedArrowPath(from, to);
+  const head = arrowPoint(from, to, REACH * draw);
+  const behind = arrowPoint(from, to, Math.max(0, REACH * draw - 0.06));
+  const angle = (Math.atan2(head.y - behind.y, head.x - behind.x) * 180) / Math.PI;
+  return (
+    <g opacity={props.opacity}>
+      <path d={d} pathLength={1} fill="none" stroke={CREAM} strokeWidth={0.17 * u} strokeLinecap="round" strokeDasharray={`${REACH * draw} 1`} />
+      <path d={d} pathLength={1} fill="none" stroke={colors.fill} strokeWidth={0.1 * u} strokeLinecap="round" strokeDasharray={`${REACH * draw} 1`} />
+      {draw > 0.05 && (
+        <polygon
+          points="0.17,0 -0.09,-0.13 -0.09,0.13"
+          transform={`translate(${head.x} ${head.y}) rotate(${angle}) scale(${u})`}
+          fill={colors.fill}
+          stroke={CREAM}
+          strokeWidth={0.035}
+          strokeLinejoin="round"
+        />
+      )}
+      {!props.bare && (
+        <Token at={arrowPoint(from, to, PARK * draw)} fill={colors.fill} stroke={colors.stroke} label={march.troops} scale={0.85 * props.pop} />
+      )}
+    </g>
+  );
+}
+
+/**
+ * The opening beat: every commander's marches appear on the map in the same instant, and
+ * each column steps out of its territory onto its arrow. They stay there, in view, until
+ * the beat that plays each one out.
+ */
+function OrdersReveal(props: { marches: readonly RevealedMarch[]; t: number; layer: ReplayFxLayerProps }) {
+  const { marches, t, layer } = props;
+  const draw = easeInOut(seg(t, 0.06, 0.55));
+  return (
+    <>
+      {marches.map((march, index) => (
+        <MarchArrow
+          key={index}
+          march={march}
+          draw={draw}
+          pop={easeOutBack(seg(t, 0.02, 0.22))}
+          opacity={0.82 + 0.18 * (1 - seg(t, 0.7, 1))}
+          layer={layer}
+        />
+      ))}
+    </>
+  );
+}
+
+/** A flash over the whole theater when a fight is decided. */
+function Flash(props: { p: number; bounds: Bounds; strength: number }) {
+  const opacity = envelope(props.p, 0.25, 0.3) * props.strength;
+  if (opacity <= 0) return null;
+  const { bounds } = props;
+  return (
+    <rect
+      x={bounds.minX - bounds.width}
+      y={bounds.minY - bounds.height}
+      width={bounds.width * 3}
+      height={bounds.height * 3}
+      fill="#fff4d6"
+      opacity={opacity}
+    />
+  );
+}
+
+/** Sparks thrown out from the middle of a fight. Positions are fixed, not random. */
+function Sparks(props: { at: Pt; p: number; color: string; count: number }) {
+  const { at, p } = props;
+  const u = useContext(FxScale);
+  if (p <= 0 || p >= 1) return null;
+  const reach = easeOut(p);
+  return (
+    <g opacity={1 - p * p}>
+      {Array.from({ length: props.count }, (_, i) => {
+        const angle = (i / props.count) * Math.PI * 2 + (i % 2) * 0.35;
+        const far = (0.45 + ((i * 0.618) % 1) * 0.55) * reach * u;
+        return (
+          <circle
+            key={i}
+            cx={at.x + Math.cos(angle) * far}
+            cy={at.y + Math.sin(angle) * far + p * p * 0.25 * u}
+            r={(0.035 + (i % 3) * 0.012) * u}
+            fill={i % 2 === 0 ? props.color : CREAM}
+          />
+        );
+      })}
     </g>
   );
 }
@@ -254,6 +400,17 @@ function renderEvent(event: DispatchEvent, t: number, props: ReplayFxLayerProps)
   const at = (id: TerritoryId): Pt | null => geom.get(id)?.centroid ?? null;
 
   switch (event.type) {
+    case "EVENT_CARD": {
+      const c = at(event.territoryId);
+      if (!c) return null;
+      return (
+        <>
+          <Ripple at={c} p={seg(t, 0.02, 0.6)} color="#ffe9a3" maxR={0.7} />
+          <Ripple at={c} p={seg(t, 0.18, 0.85)} color="#ffe9a3" maxR={1.1} width={2.5} />
+          <FloatText at={c} p={seg(t, 0.05, 1)} text={CARDS[event.card].name} color="#ffe9a3" />
+        </>
+      );
+    }
     case "EVENT_ENTRENCH": {
       const c = at(event.territoryId);
       if (!c) return null;
@@ -323,24 +480,30 @@ function renderEvent(event: DispatchEvent, t: number, props: ReplayFxLayerProps)
       const stopB = { x: mid.x + u.x * gap, y: mid.y + u.y * gap };
       const run = easeInOut(seg(t, 0.05, 0.42));
       const tokenOpacity = 1 - seg(t, 0.44, 0.6);
+      const waitA = arrowPoint(a, b, PARK);
+      const waitB = arrowPoint(b, a, PARK);
+      const arrows = 0.82 * (1 - seg(t, 0.2, 0.44));
       const colA = playerColors(state, event.sideA.playerId);
       const colB = playerColors(state, event.sideB.playerId);
       const mutual = event.result === "mutual_annihilation";
       return (
         <>
-          <line
-            x1={a.x}
-            y1={a.y}
-            x2={b.x}
-            y2={b.y}
-            stroke={CREAM}
-            strokeWidth={0.05}
-            strokeDasharray="0.12 0.1"
-            opacity={0.7 * envelope(seg(t, 0, 0.9), 0.1, 0.6)}
+          <MarchArrow march={{ playerId: event.sideA.playerId, fromId: event.territoryA, toId: event.territoryB, troops: 0 }} draw={1} pop={1} opacity={arrows} layer={props} bare />
+          <MarchArrow march={{ playerId: event.sideB.playerId, fromId: event.territoryB, toId: event.territoryA, troops: 0 }} draw={1} pop={1} opacity={arrows} layer={props} bare />
+          <Token at={lerp(waitA, stopA, run)} fill={colA.fill} stroke={colA.stroke} label={event.sideA.troopsIn} scale={0.85 + 0.15 * run} opacity={tokenOpacity} />
+          <Token at={lerp(waitB, stopB, run)} fill={colB.fill} stroke={colB.stroke} label={event.sideB.troopsIn} scale={0.85 + 0.15 * run} opacity={tokenOpacity} />
+          <Flash
+            p={seg(t, 0.38, 0.6)}
+            bounds={props.bounds}
+            strength={Math.min(0.34, 0.1 + (event.sideA.losses + event.sideB.losses) * 0.025)}
           />
-          <Token at={lerp(a, stopA, run)} fill={colA.fill} stroke={colA.stroke} label={event.sideA.troopsIn} opacity={tokenOpacity} />
-          <Token at={lerp(b, stopB, run)} fill={colB.fill} stroke={colB.stroke} label={event.sideB.troopsIn} opacity={tokenOpacity} />
           <Burst at={mid} p={seg(t, 0.4, 0.82)} color={mutual ? "#e0553c" : "#f3c64f"} size={0.5} />
+          <Sparks
+            at={mid}
+            p={seg(t, 0.42, 0.95)}
+            color={mutual ? "#e0553c" : "#f3c64f"}
+            count={Math.min(18, 6 + event.sideA.losses + event.sideB.losses)}
+          />
           <Ripple at={mid} p={seg(t, 0.45, 0.95)} color={CREAM} maxR={0.7} />
           {lossFloat(event.sideA, { x: mid.x - u.x * 0.42, y: mid.y - u.y * 0.42 - 0.2 }, t, 0.52, "#ffb199")}
           {lossFloat(event.sideB, { x: mid.x + u.x * 0.42, y: mid.y + u.y * 0.42 - 0.2 }, t, 0.58, "#ffb199")}
@@ -355,39 +518,24 @@ function renderEvent(event: DispatchEvent, t: number, props: ReplayFxLayerProps)
       if (!from || !to) return null;
       const colors = playerColors(state, event.playerId);
       const travel = easeInOut(seg(t, 0.05, 0.72));
-      const pos = arrowPoint(from, to, travel);
-      const d = curvedArrowPath(from, to);
-      const trailOpacity = 1 - seg(t, 0.88, 1);
+      const pos = arrowPoint(from, to, PARK + (1 - PARK) * travel);
       return (
         <>
-          <g opacity={trailOpacity}>
-            <path
-              d={d}
-              pathLength={1}
-              fill="none"
-              stroke={CREAM}
-              strokeWidth={0.13}
-              strokeLinecap="round"
-              strokeDasharray="1 1"
-              strokeDashoffset={1 - travel}
-            />
-            <path
-              d={d}
-              pathLength={1}
-              fill="none"
-              stroke={colors.fill}
-              strokeWidth={0.07}
-              strokeLinecap="round"
-              strokeDasharray="1 1"
-              strokeDashoffset={1 - travel}
-            />
-          </g>
+          <MarchArrow
+            march={{ playerId: event.playerId, fromId: event.fromId, toId: event.toId, troops: 0 }}
+            draw={1}
+            pop={1}
+            opacity={0.82 * (1 - seg(t, 0.45, 0.8))}
+            layer={props}
+            bare
+          />
           <Token
             at={pos}
             fill={colors.fill}
             stroke={colors.stroke}
             label={event.troopCount}
-            opacity={t < 0.05 ? 0 : 1 - seg(t, 0.76, 0.9)}
+            scale={0.85 + 0.15 * travel}
+            opacity={1 - seg(t, 0.76, 0.9)}
           />
           <Ripple at={to} p={seg(t, 0.7, 1)} color={colors.stroke} maxR={0.7} />
           <FloatText at={{ x: to.x, y: to.y - 0.15 }} p={seg(t, 0.72, 1)} text={`+${event.troopCount}`} color="#c6f0cb" />
@@ -426,14 +574,26 @@ function renderEvent(event: DispatchEvent, t: number, props: ReplayFxLayerProps)
             };
             const colors = playerColors(state, side.playerId);
             return (
-              <Token
-                key={`atk-${side.fromTerritoryId}-${i}`}
-                at={lerp(from, stop, march)}
-                fill={colors.fill}
-                stroke={colors.stroke}
-                label={side.troopsIn}
-                opacity={tokenOpacity}
-              />
+              <Fragment key={`atk-${side.fromTerritoryId}-${i}`}>
+                {side.playerId !== null && side.fromTerritoryId !== null && (
+                  <MarchArrow
+                    march={{ playerId: side.playerId, fromId: side.fromTerritoryId, toId: event.territoryId, troops: 0 }}
+                    draw={1}
+                    pop={1}
+                    opacity={0.82 * (1 - seg(t, 0.12, 0.36))}
+                    layer={props}
+                    bare
+                  />
+                )}
+                <Token
+                  at={lerp(arrowPoint(from, c, PARK), stop, march)}
+                  fill={colors.fill}
+                  stroke={colors.stroke}
+                  label={side.troopsIn}
+                  scale={0.85 + 0.15 * march}
+                  opacity={tokenOpacity}
+                />
+              </Fragment>
             );
           })}
           {defenders.map((side, i) => {
@@ -450,7 +610,18 @@ function renderEvent(event: DispatchEvent, t: number, props: ReplayFxLayerProps)
               />
             );
           })}
+          <Flash
+            p={seg(t, 0.3, 0.52)}
+            bounds={props.bounds}
+            strength={Math.min(0.34, 0.1 + event.sides.reduce((sum, side) => sum + side.losses, 0) * 0.025)}
+          />
           <Burst at={c} p={seg(t, 0.32, 0.76)} color={burstColor} size={0.62} />
+          <Sparks
+            at={c}
+            p={seg(t, 0.34, 0.9)}
+            color={burstColor}
+            count={Math.min(18, 6 + event.sides.reduce((sum, side) => sum + side.losses, 0))}
+          />
           <Ripple at={c} p={seg(t, 0.5, 1)} color={ringColor} maxR={0.9} />
           {event.result === "capture" && (
             <Ripple at={c} p={seg(t, 0.6, 1)} color={winner.fill} maxR={1.2} width={5} />
@@ -480,9 +651,10 @@ function renderEvent(event: DispatchEvent, t: number, props: ReplayFxLayerProps)
     }
 
     case "EVENT_WEATHER_SHIFT": {
-      const affected = event.activeHazards.flatMap((h) =>
-        "territoryIds" in h ? [...h.territoryIds] : [],
-      );
+      // A territory under both a blizzard and the Long Winter is marked once.
+      const affected = [
+        ...new Set(event.activeHazards.flatMap((h) => ("territoryIds" in h ? [...h.territoryIds] : []))),
+      ];
       return (
         <>
           <Snowfall t={t} bounds={props.bounds} />

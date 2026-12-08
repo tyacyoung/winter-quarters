@@ -32,6 +32,8 @@ export type {
 
 export { CURATED_MAP_IDS, getRawCuratedMap, loadAllCuratedMaps, loadCuratedMap } from "./maps/catalog.js";
 export type { CuratedMapId } from "./maps/catalog.js";
+export { LEGACY_MAP_IDS, getRawLegacyMap, loadLegacyMap } from "./maps/legacy.js";
+export type { LegacyMapId } from "./maps/legacy.js";
 export { validateCuratedMap } from "./maps/validate-curated.js";
 export type { CuratedMapIssue } from "./maps/validate-curated.js";
 
@@ -58,7 +60,6 @@ export {
   BLIZZARD_DRIFT_ROUNDS,
   DEEP_FREEZE_CYCLE_MAX,
   DEEP_FREEZE_CYCLE_MIN,
-  LONG_WINTER_EXPAND_ROUNDS,
   SEA_BLOCKADE_ROTATE_ROUNDS,
   generateWeather,
 } from "./weather.js";
@@ -124,9 +125,12 @@ export {
   STAR_FORT_BONUS_RATE,
   WOODS_AMBUSH_LOSS,
   WOODS_AMBUSH_THRESHOLD,
+  OVERWHELMING_RATIO,
   applyWoodsAttrition,
+  assaultLosses,
   attackerPower,
   defenderPower,
+  isOverwhelming,
   previewCasualties,
   resolveBorderClash,
   resolveMultiWayCombat,
@@ -144,12 +148,13 @@ export type {
 export {
   SCOUT_MARCH_MAX,
   evaluateMarchPassability,
+  evaluateCardMarch,
   isDeepFreezeActive,
   isEdgeBlockaded,
   isFrozenRiverOpen,
   isTerritorySealed,
 } from "./passability.js";
-export type { MarchPassability } from "./passability.js";
+export type { MarchLicence, MarchPassability } from "./passability.js";
 
 export {
   BASE_REINFORCEMENT_MINIMUM,
@@ -167,7 +172,9 @@ export type { OrderValidationResult } from "./validate-orders.js";
 export {
   CONQUEST_THRESHOLD_RATIO,
   LANDMARK_DOMINION_DEADLINE_ROUND,
+  LANDMARK_DOMINION_EARLIEST_ROUND,
   LANDMARK_DOMINION_THRESHOLD,
+  landmarkDominionThreshold,
   UNDERDOG_LEADER_TERRITORIES,
   UNDERDOG_SUPPLY_TROOPS,
   UNDERDOG_TERRITORY_MAX,
@@ -191,10 +198,13 @@ export {
   DEFAULT_AI_MUTATORS,
   TOURNAMENT_MUTATORS,
   bootstrapAiMatch,
+  AI_DIFFICULTIES,
+  DEFAULT_AI_DIFFICULTY,
   generateAiOrders,
   seatsFromPersonalities,
 } from "./ai/index.js";
 export type {
+  AiDifficulty,
   AiPersonality,
   AiSeat,
   BootstrapAiMatchInput,
@@ -219,3 +229,37 @@ export type {
   SpawnSlotStats,
   TournamentReport,
 } from "./tournament/simulate.js";
+
+export {
+  FOG_LOW_MAX,
+  FOG_MED_MAX,
+  fogBand,
+  fogBandsFor,
+  visibleTerritories,
+} from "./visibility.js";
+export type { FogBand, VisibleTerritory } from "./visibility.js";
+
+export { emptyRecap, recordRound, turningPoint } from "./recap.js";
+export type { MatchRecap, RecapBattle, RecapBattleSide, RecapPlayer, TurningPoint } from "./recap.js";
+
+export { EMOTES, isEmote } from "./emotes.js";
+export type { Emote } from "./emotes.js";
+
+export { DOCTRINES, PLAIN_DOCTRINE, RULES, doctrineOf, doctrineOfFaction, doctrineText, orderCapFor } from "./doctrine.js";
+export type { Doctrine } from "./doctrine.js";
+export {
+  CARD_IDS,
+  CARD_NUMBERS,
+  CARD_SOURCES,
+  CARDS,
+  LANDMARK_CARDS,
+  cardDraws,
+  cardsOn,
+  handOf,
+  isPayoutRound,
+  supplyCard,
+  deckOf,
+  licenceFor,
+  upcomingCard,
+} from "./cards.js";
+export type { CardDraw, CardId, CardPlay, CardRule, CardSource, CardTarget } from "./cards.js";

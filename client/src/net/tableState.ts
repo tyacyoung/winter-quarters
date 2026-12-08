@@ -7,6 +7,7 @@ import {
   type MapGraph,
   type MatchState,
 } from "@winter-quarters/core-sim";
+import { setSeatNames } from "../game/describe";
 import type { FogBand, PlayerView } from "./messages.js";
 
 export interface TablePresentation {
@@ -20,6 +21,7 @@ export function presentTable(view: PlayerView): TablePresentation {
     throw new Error(`unknown map ${view.mapId}`);
   }
   const map = loadCuratedMap(view.mapId as CuratedMapId);
+  setSeatNames(new Map(view.seats.flatMap((seat) => (seat.name ? [[seat.playerId as string, seat.name] as const] : []))));
   const fogBands: Record<string, FogBand> = {};
   const territories = view.territories.map((territory) => {
     if (territory.fog) fogBands[territory.territoryId] = territory.fog;
@@ -40,9 +42,12 @@ export function presentTable(view: PlayerView): TablePresentation {
     players: view.seats.map((seat) => ({
       playerId: seat.playerId,
       faction: asFaction(seat.faction),
-      isEliminated: false,
+      // The wire has no elimination flag: a commander with no ground left is out.
+      isEliminated: !view.territories.some((territory) => territory.ownerId === seat.playerId),
       controlledBy: seat.controlledBy,
       underdogCacheGranted: false,
+      cards: seat.cards ?? [],
+      ...(seat.spies ? { spies: true } : {}),
     })),
     territories,
     activeHazards: view.activeHazards,
@@ -54,21 +59,4 @@ export function presentTable(view: PlayerView): TablePresentation {
 
 function asFaction(value: string): Faction {
   return (FACTIONS as readonly string[]).includes(value) ? (value as Faction) : "continental_navy";
-}
-
-export function factionLabel(faction: string): string {
-  switch (asFaction(faction)) {
-    case "continental_navy":
-      return "Navy";
-    case "royal_crimson":
-      return "Crimson";
-    case "hessian_emerald":
-      return "Emerald";
-    case "bourbon_ivory":
-      return "Ivory";
-    case "frontier_ochre":
-      return "Ochre";
-    case "burgundy_guard":
-      return "Burgundy";
-  }
 }

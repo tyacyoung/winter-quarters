@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import type { CuratedMapId } from "@winter-quarters/core-sim";
+import type { CuratedMapId, Emote, PlayerId } from "@winter-quarters/core-sim";
 import {
   gameServerWs,
   parseServerMessage,
@@ -7,16 +7,25 @@ import {
   type PlayerView,
   type ServerMessage,
 } from "./messages.js";
-import { clearSeatToken, loadSeatToken, saveSeatToken } from "./seatStore.js";
+import { playerKey, playerNameChoice } from "./identity.js";
+import { currentSubscription, disablePush, enablePush } from "./push.js";
+import { clearSeatToken, loadSeatCode, loadSeatToken, saveSeatToken } from "./seatStore.js";
 
 export interface TableModel {
   readonly view: PlayerView;
   readonly screen: "planning" | "replay" | "holding" | "victory";
   readonly replayEvents: PlayerView["events"];
-  /** Planning-phase board captured when dispatch begins, for unspoiled replay. */
-  readonly replayFromView: PlayerView | null;
   readonly queuedPlanning: PlayerView | null;
   readonly replayDone: boolean;
+  /** The most recent round's dispatch, kept for the log and for "watch again". */
+  readonly lastRound: LastRound | null;
+}
+
+export interface LastRound {
+  readonly events: PlayerView["events"];
+  /** The table as this seat saw it while planning that round (null after a rejoin). */
+  readonly before: PlayerView | null;
+  readonly round: number;
 }
 
 export interface OnlineSnapshot {
@@ -25,18 +34,35 @@ export interface OnlineSnapshot {
   readonly error: string | null;
   readonly statusLine: string;
   readonly resuming: boolean;
-  readonly queued: { readonly mapId: string; readonly waiting: number; readonly needed: number } | null;
-  readonly queuedCountdown: number | null;
+  readonly queued: {
+    readonly mapId: string;
+    readonly waiting: number;
+    readonly needed: number;
+    readonly countdown?: number | null;
+  } | null;
   readonly room: {
     readonly code: string;
     readonly mapId: string;
     readonly playerCount: number;
     readonly seated: number;
-    readonly countdown: number | null;
+    readonly open?: boolean;
+    readonly names?: readonly (string | null)[];
+    readonly countdown?: number | null;
   } | null;
   readonly code: string | null;
   readonly table: TableModel | null;
+  /** Recent emotes from the table, newest last. `seenAt` is this device's clock. */
+  readonly emotes: readonly EmoteFlash[];
 }
+
+export interface EmoteFlash {
+  readonly id: number;
+  readonly playerId: PlayerId;
+  readonly emote: Emote;
+  readonly seenAt: number;
+}
+
+let emoteSerial = 0;
 
 const INITIAL: OnlineSnapshot = {
   phase: "off",
@@ -45,10 +71,10 @@ const INITIAL: OnlineSnapshot = {
   statusLine: "",
   resuming: false,
   queued: null,
-  queuedCountdown: null,
   room: null,
   code: null,
   table: null,
+  emotes: [],
 };
 
 let snapshot: OnlineSnapshot = INITIAL;
@@ -89,10 +115,20 @@ class GameConnection {
     this.reopen();
   }
 
+  /** Fire-and-forget frames that don't need replaying after a reconnect. */
+  say(message: ClientMessage): void {
+    this.transmit(message);
+  }
+
   lock(orders: unknown): void {
     const message: ClientMessage = { type: "lock_orders", orders };
     this.pendingLock = message;
     this.transmit(message);
+  }
+
+  /** Once seated in a room, a dropped connection should rejoin that room, not open another. */
+  rejoinWith(code: string): void {
+    if (this.lastHello && this.lastHello.type !== "join_open") this.lastHello = { type: "join_room", code };
   }
 
   settleLock(): void {
@@ -113,6 +149,9 @@ class GameConnection {
     this.pendingLock = null;
     clearSeatToken();
     if (this.retry) clearTimeout(this.retry);
+    // Tell the table this is deliberate, so the AI takes over now instead of everyone
+    // waiting out the reconnect window. Queued frames are flushed before the close.
+    this.transmit({ type: "leave" });
     const ws = this.ws;
     this.ws = null;
     ws?.close();
@@ -152,6 +191,14 @@ class GameConnection {
     ws.addEventListener("open", () => {
       if (this.ws !== ws) return;
       emit({ ...snapshot, link: "open", error: null });
+      // Say who this device is first, so the seat it is about to take is rated for it.
+      const key = playerKey();
+      if (key) this.transmit({ type: "identify", key });
+      const name = playerNameChoice().trim();
+      if (name) this.transmit({ type: "name", name });
+      void currentSubscription().then((subscription) => {
+        if (subscription && this.ws === ws) this.transmit({ type: "push", subscription });
+      });
       if (this.token) this.transmit({ type: "resume", token: this.token });
       else if (this.lastHello) this.transmit(this.lastHello);
       if (this.pendingLock) this.transmit(this.pendingLock);
@@ -207,6 +254,7 @@ export function bootOnline(): void {
     phase: "connecting",
     link: "connecting",
     resuming: true,
+    code: loadSeatCode(),
     statusLine: "Rejoining your table…",
   });
   connection.resume(token);
@@ -226,6 +274,7 @@ export function createRoom(options: {
   mapId: CuratedMapId;
   playerCount: number;
   wildernessFog: boolean;
+  cards: boolean;
 }): void {
   emit({
     ...INITIAL,
@@ -238,7 +287,7 @@ export function createRoom(options: {
     mapId: options.mapId,
     playerCount: options.playerCount,
     mode: "async",
-    mutators: { wildernessFog: options.wildernessFog },
+    mutators: { wildernessFog: options.wildernessFog, cards: options.cards },
   });
 }
 
@@ -253,8 +302,70 @@ export function joinRoom(code: string): void {
   connection.hello({ type: "join_room", code: code.toUpperCase() });
 }
 
+/** What this player picked on the home screen, used if they are the one who starts the war. */
+let openChoice: { mapId: CuratedMapId; wildernessFog: boolean; cards: boolean } | null = null;
+
+/** Sit down at the one shared table with whoever else is there. */
+export function joinOpenTable(options: { mapId: CuratedMapId; wildernessFog: boolean; cards: boolean }): void {
+  openChoice = options;
+  emit({
+    ...INITIAL,
+    phase: "connecting",
+    link: "connecting",
+    statusLine: "Joining the table…",
+  });
+  connection.hello({ type: "join_open" });
+}
+
+/** Tell the table what to call this player. */
+export function sendName(name: string): void {
+  connection.say({ type: "name", name: name.trim() });
+}
+
+/** Deal the war to everyone waiting at the shared table. */
+export function startOpenTable(): void {
+  if (!openChoice) return;
+  connection.say({
+    type: "start_open",
+    mapId: openChoice.mapId,
+    mutators: { wildernessFog: openChoice.wildernessFog, cards: openChoice.cards },
+  });
+}
+
+export function openTableMap(): CuratedMapId | null {
+  return openChoice?.mapId ?? null;
+}
+
 export function leaveOnline(): void {
   connection.leave();
+}
+
+/** Flash a quick reaction to everyone at the table. */
+export function sendEmote(emote: Emote): void {
+  connection.say({ type: "emote", emote });
+}
+
+/** Ask the AI to play this round for a commander who has been away a while. */
+export function coverSeat(playerId: PlayerId): void {
+  connection.say({ type: "cover", playerId });
+}
+
+/** Turn on "tell me when it's my move". Resolves false if the browser or the player said no. */
+export async function enableNotifications(): Promise<boolean> {
+  const subscription = await enablePush();
+  if (!subscription) return false;
+  connection.say({ type: "push", subscription });
+  return true;
+}
+
+export function disableNotifications(): void {
+  disablePush();
+  connection.say({ type: "push", subscription: null });
+}
+
+/** After the war: ask to play again with the same table. */
+export function requestRematch(): void {
+  connection.say({ type: "rematch" });
 }
 
 export function lockOnlineOrders(orders: unknown): void {
@@ -267,13 +378,7 @@ export function finishOnlineReplay(): void {
   if (table.view.winnerId !== null) {
     emit({
       ...snapshot,
-      table: {
-        ...table,
-        screen: "victory",
-        replayEvents: [],
-        replayFromView: null,
-        replayDone: true,
-      },
+      table: { ...table, screen: "victory", replayEvents: [], replayDone: true },
     });
     return;
   }
@@ -285,22 +390,16 @@ export function finishOnlineReplay(): void {
         view: table.queuedPlanning,
         screen: table.queuedPlanning.winnerId ? "victory" : "planning",
         replayEvents: [],
-        replayFromView: null,
         queuedPlanning: null,
         replayDone: false,
+        lastRound: table.lastRound,
       },
     });
     return;
   }
   emit({
     ...snapshot,
-    table: {
-      ...table,
-      screen: "holding",
-      replayDone: true,
-      replayEvents: table.view.events,
-      replayFromView: null,
-    },
+    table: { ...table, screen: "holding", replayDone: true, replayEvents: table.view.events },
   });
 }
 
@@ -322,49 +421,44 @@ function accept(message: ServerMessage, remember: (token: string) => void): void
     emit({ ...snapshot, error: message.message });
     return;
   }
+  if (message.type === "emote") {
+    const flash: EmoteFlash = {
+      id: (emoteSerial += 1),
+      playerId: message.playerId,
+      emote: message.emote,
+      seenAt: Date.now(),
+    };
+    emit({ ...snapshot, emotes: [...snapshot.emotes.slice(-11), flash] });
+    return;
+  }
   if (message.type === "queued") {
-    const countdown = message.countdown ?? null;
     emit({
       ...snapshot,
       phase: "queued",
       error: null,
       resuming: false,
-      statusLine:
-        countdown != null && countdown > 0
-          ? `Table full — starting in ${countdown}`
-          : `Waiting for commanders · ${message.waiting}/${message.needed}`,
+      statusLine: `Waiting for commanders · ${message.waiting}/${message.needed}`,
       queued: message,
-      queuedCountdown: countdown,
       table: null,
     });
     return;
   }
   if (message.type === "room") {
-    const countdown = message.countdown ?? null;
+    connection.rejoinWith(message.code);
     emit({
       ...snapshot,
       phase: "room",
       error: null,
       resuming: false,
-      code: message.code,
-      room: {
-        code: message.code,
-        mapId: message.mapId,
-        playerCount: message.playerCount,
-        seated: message.seated,
-        countdown,
-      },
-      queuedCountdown: null,
-      statusLine:
-        countdown != null && countdown > 0
-          ? `Table full — starting in ${countdown}`
-          : `Share code ${message.code} · ${message.seated}/${message.playerCount} seated`,
+      code: message.open ? null : message.code,
+      room: message,
+      statusLine: message.open ? "Waiting at the table" : `Share code ${message.code}`,
       table: null,
     });
     return;
   }
   remember(message.token);
-  saveSeatToken(message.token);
+  saveSeatToken(message.token, snapshot.code);
   if (message.yourOrders) connection.settleLock();
   emit({ ...snapshot, ...reduceTable(snapshot, message), error: null, resuming: false });
 }
@@ -374,6 +468,25 @@ function reduceTable(
   view: PlayerView,
 ): Pick<OnlineSnapshot, "phase" | "table" | "statusLine" | "code" | "queued" | "room"> {
   const code = current.code;
+  const sameMatch = current.table && current.table.view.matchId === view.matchId ? current.table : null;
+  const lastRound = sameMatch?.lastRound ?? null;
+  // Once this device knows the war is over, later views of the same table only carry news
+  // (rematch votes, someone leaving). Keep whatever is on screen, whether that is the final
+  // replay still playing or the result, instead of replaying or cutting the replay short.
+  if (sameMatch && sameMatch.view.winnerId !== null && view.winnerId !== null) {
+    return {
+      phase: "table",
+      code,
+      queued: null,
+      room: current.room,
+      statusLine: "Campaign decided",
+      table: {
+        ...sameMatch,
+        view: { ...view, events: sameMatch.view.events },
+        queuedPlanning: sameMatch.queuedPlanning ? view : null,
+      },
+    };
+  }
   if (view.winnerId !== null && view.phase !== "dispatch") {
     return {
       phase: "table",
@@ -385,9 +498,9 @@ function reduceTable(
         view,
         screen: "victory",
         replayEvents: view.events,
-        replayFromView: null,
         queuedPlanning: null,
         replayDone: true,
+        lastRound,
       },
     };
   }
@@ -419,9 +532,17 @@ function reduceTable(
         view,
         screen: "replay",
         replayEvents: view.events,
-        replayFromView: live?.screen === "planning" ? live.view : live?.replayFromView ?? null,
         queuedPlanning: null,
         replayDone: false,
+        lastRound: {
+          events: view.events,
+          // The planning view this seat held is the board the round was fought on.
+          before:
+            sameMatch && sameMatch.view.phase === "planning" && sameMatch.view.roundNumber < view.roundNumber
+              ? sameMatch.view
+              : null,
+          round: Math.max(1, view.roundNumber - 1),
+        },
       },
     };
   }
@@ -446,9 +567,9 @@ function reduceTable(
       view,
       screen: view.winnerId ? "victory" : "planning",
       replayEvents: [],
-      replayFromView: null,
       queuedPlanning: null,
       replayDone: false,
+      lastRound,
     },
   };
 }

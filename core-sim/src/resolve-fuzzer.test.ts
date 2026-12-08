@@ -17,7 +17,7 @@ describe("resolveRound chaotic fuzzer", () => {
   it(
     `survives ${FUZZ_RUNS} randomized multi-player order combinations across curated maps`,
     () => {
-      expect(maps.length).toBe(8);
+      expect(maps.length).toBe(11);
 
       let resolved = 0;
       for (let run = 0; run < FUZZ_RUNS; run += 1) {

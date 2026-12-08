@@ -13,7 +13,6 @@ import {
   BLIZZARD_DRIFT_ROUNDS,
   DEEP_FREEZE_CYCLE_MAX,
   DEEP_FREEZE_CYCLE_MIN,
-  LONG_WINTER_EXPAND_ROUNDS,
   SEA_BLOCKADE_ROTATE_ROUNDS,
   generateWeather,
 } from "./weather.js";
@@ -199,6 +198,15 @@ describe("generateWeather", () => {
     }
   });
 
+  it("never seals more than two fifths of the map", () => {
+    for (let roundNumber = LONG_WINTER_START_ROUND; roundNumber <= 20; roundNumber += 1) {
+      const sealed = longWinterOf(
+        generateWeather({ map, hazardSeed: 1, roundNumber, mutators: allWeatherMutatorsOn }).activeHazards,
+      );
+      expect(sealed.length).toBeLessThanOrEqual(Math.round(map.territories.length * 0.4));
+    }
+  });
+
   it("starts Long Winter at round 12 and expands every two rounds", () => {
     const before = generateWeather({
       map,
@@ -220,7 +228,7 @@ describe("generateWeather", () => {
       generateWeather({
         map,
         hazardSeed: 1,
-        roundNumber: LONG_WINTER_START_ROUND + LONG_WINTER_EXPAND_ROUNDS,
+        roundNumber: LONG_WINTER_START_ROUND + 2,
         mutators: allWeatherMutatorsOn,
       }).activeHazards,
     );
@@ -325,8 +333,7 @@ describe("generateWeather", () => {
     expect(sequence(10, map)).not.toEqual(sequence(10, tinyMap));
   });
 
-  it("keeps Long Winter expansion on a two-round cadence independent of blizzard drift", () => {
-    expect(LONG_WINTER_EXPAND_ROUNDS).toBe(2);
+  it("drifts blizzards every round and rotates blockades every two", () => {
     expect(SEA_BLOCKADE_ROTATE_ROUNDS).toBe(2);
     expect(BLIZZARD_DRIFT_ROUNDS).toBe(1);
   });

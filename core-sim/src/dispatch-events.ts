@@ -1,3 +1,4 @@
+import { CARD_IDS, type CardId } from "./cards.js";
 import type { Hazard } from "./hazards.js";
 import { parseHazardArray } from "./hazards.js";
 import { asPlayerId, asTerritoryId } from "./ids.js";
@@ -22,6 +23,7 @@ import type { Ctx, ParseResult } from "./schema.js";
 
 /** Resolution order. A dispatch log must be nondecreasing along this list. */
 export const DISPATCH_EVENT_ORDER = [
+  "EVENT_CARD",
   "EVENT_ENTRENCH",
   "EVENT_REINFORCE",
   "EVENT_BORDER_CLASH",
@@ -56,6 +58,13 @@ export interface BattleSide {
 }
 
 export type DispatchEvent =
+  | {
+      /** A card turned face up as the orders are opened. Its effect shows in the events that follow. */
+      readonly type: "EVENT_CARD";
+      readonly playerId: PlayerId;
+      readonly card: CardId;
+      readonly territoryId: TerritoryId;
+    }
   | { readonly type: "EVENT_ENTRENCH"; readonly playerId: PlayerId; readonly territoryId: TerritoryId }
   | {
       readonly type: "EVENT_REINFORCE";
@@ -105,6 +114,7 @@ export interface DispatchSchemaContext {
 
 const LOG_KEYS = ["roundNumber", "events"] as const;
 const ENTRENCH_KEYS = ["type", "playerId", "territoryId"] as const;
+const CARD_EVENT_KEYS = ["type", "playerId", "card", "territoryId"] as const;
 const REINFORCE_KEYS = ["type", "playerId", "territoryId", "troopCount"] as const;
 const CLASH_KEYS = ["type", "territoryA", "territoryB", "sideA", "sideB", "result"] as const;
 const CASUALTY_KEYS = ["playerId", "troopsIn", "losses", "troopsOut"] as const;
@@ -162,6 +172,14 @@ function parseEvent(
   }
   const type = readEnum(value["type"], `${path}.type`, ctx, DISPATCH_EVENT_ORDER);
   switch (type) {
+    case "EVENT_CARD": {
+      rejectUnknown(value, path, ctx, CARD_EVENT_KEYS);
+      const playerId = readPlayer(value["playerId"], `${path}.playerId`, ctx, context);
+      const card = readEnum(value["card"], `${path}.card`, ctx, CARD_IDS);
+      const territoryId = readTerritory(value["territoryId"], `${path}.territoryId`, ctx, context.map);
+      if (playerId === undefined || card === undefined || territoryId === undefined) return undefined;
+      return { type: "EVENT_CARD", playerId, card, territoryId };
+    }
     case "EVENT_ENTRENCH":
       return parseEntrenchEvent(value, path, ctx, context);
     case "EVENT_REINFORCE":
